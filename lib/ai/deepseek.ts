@@ -182,6 +182,107 @@ export async function requestDeepSeekJson(
   return null;
 }
 
+export type ChatTool = {
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+};
+
+export type ChatToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
+
+export type ChatMessage = {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | null;
+  tool_calls?: ChatToolCall[];
+  tool_call_id?: string;
+};
+
+export type ChatCallResult =
+  | { ok: true; content: string; toolCalls: ChatToolCall[] }
+  | { ok: false; status: number; message: string };
+
+/**
+ * 是否允许走工具调用（Skill 化检索）。
+ *
+ * - 官方端点默认支持；deepseek-reasoner 不支持 function calling，直接降级；
+ * - 本地/私有 OpenAI 兼容服务差异大，默认走单轮预检索，只有显式 DEEPSEEK_TOOLS=true 才尝试。
+ */
+export function deepseekSupportsTools(): boolean {
+  if (!deepseekConfigured()) return false;
+  if (/reasoner|r1/i.test(modelName())) return false;
+  if (deepseekIsLocal()) return process.env.DEEPSEEK_TOOLS?.trim() === "true";
+  return true;
+}
+
+/** 多轮工具调用用的底层调用：返回原文与 tool_calls，不做 JSON 解析。 */
+export async function requestChat(
+  messages: ChatMessage[],
+  tools?: ChatTool[],
+  options: JsonCallOptions = {},
+): Promise<ChatCallResult> {
+  const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const envTimeout = Number(process.env.DEEPSEEK_TIMEOUT_MS);
+  const timeoutMs = options.timeoutMs ?? (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : 8000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(`${baseUrl()}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: modelName(),
+        temperature: options.temperature ?? 0,
+        max_tokens: options.maxTokens ?? 800,
+        messages: messages.map((message) => ({
+          role: message.role,
+          content: message.content ?? "",
+          ...(message.tool_calls?.length ? { tool_calls: message.tool_calls } : {}),
+          ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}),
+        })),
+        ...(tools?.length ? { tools, tool_choice: "auto" } : {}),
+      }),
+      signal: controller.signal,
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      if (process.env.DEEPSEEK_DEBUG === "1") console.error("[deepseek] chat http", response.status, detail.slice(0, 200));
+      return { ok: false, status: response.status, message: detail.slice(0, 200) };
+    }
+
+    const payload: unknown = await response.json();
+    const message = (payload as { choices?: Array<{ message?: { content?: unknown; tool_calls?: unknown } }> })
+      ?.choices?.[0]?.message;
+    const content = typeof message?.content === "string" ? message.content : "";
+    const rawCalls = Array.isArray(message?.tool_calls) ? message.tool_calls : [];
+    const toolCalls: ChatToolCall[] = rawCalls
+      .map((call, index) => {
+        const item = call as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
+        const name = typeof item.function?.name === "string" ? item.function.name : "";
+        if (!name) return null;
+        return {
+          id: typeof item.id === "string" && item.id ? item.id : `call_${index}`,
+          type: "function" as const,
+          function: {
+            name,
+            arguments: typeof item.function?.arguments === "string" ? item.function.arguments : JSON.stringify(item.function?.arguments ?? {}),
+          },
+        };
+      })
+      .filter((call): call is ChatToolCall => Boolean(call));
+    return { ok: true, content, toolCalls };
+  } catch (error) {
+    if (process.env.DEEPSEEK_DEBUG === "1") console.error("[deepseek] chat error", error instanceof Error ? error.message : error);
+    return { ok: false, status: 0, message: "request failed" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function analyzeTaskWithDeepSeek(message: string): Promise<DeepSeekAnalysis | null> {
   const safeMessage = maskSensitiveText(message).trim().slice(0, 2000);
   if (!safeMessage || !deepseekConfigured()) return null;

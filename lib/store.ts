@@ -1,9 +1,37 @@
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
-import type { PolicyEvidence } from "@/lib/rag/types";
+import type { PolicyEvidence, VerificationVerdict } from "@/lib/rag/types";
 import type { Guidance } from "@/lib/ai/guidance";
 import { seedPolicies } from "@/lib/policies/seed";
+
+export type VerificationRow = {
+  taskId: string;
+  policyId: string;
+  claim: string;
+  verdict: VerificationVerdict;
+  confidence: number;
+  provider: string | null;
+  note: string;
+  sources: Array<{ title: string; url: string; snippet: string; retrievedAt: string }>;
+  checkedAt: string;
+};
+
+export type PolicyDraft = {
+  id: string;
+  policyId: string | null;
+  title: string;
+  serviceType: string;
+  region: string;
+  quote: string;
+  sourceUrl: string;
+  claim: string | null;
+  verdict: VerificationVerdict;
+  confidence: number;
+  status: "pending" | "adopted" | "rejected";
+  createdAt: string;
+  reviewedAt: string | null;
+};
 
 export type StoredTask = {
   id: string;
@@ -24,6 +52,7 @@ export type StoredTask = {
   analysisSource: "deepseek" | "rules";
   aiSummary: string | null;
   guidance: Guidance | null;
+  agentTrace: string | null;
 };
 
 type DbGlobal = typeof globalThis & { smartAiDb?: DatabaseSync };
@@ -82,13 +111,56 @@ function migrate(db: DatabaseSync) {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_audit_task ON audit_events(task_id);
+    CREATE TABLE IF NOT EXISTS verifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id TEXT NOT NULL,
+      policy_id TEXT NOT NULL,
+      claim TEXT NOT NULL,
+      verdict TEXT NOT NULL,
+      confidence REAL NOT NULL,
+      provider TEXT,
+      note TEXT NOT NULL,
+      sources TEXT NOT NULL,
+      checked_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_verifications_task ON verifications(task_id);
+    CREATE TABLE IF NOT EXISTS policy_drafts (
+      id TEXT PRIMARY KEY,
+      policy_id TEXT,
+      title TEXT NOT NULL,
+      service_type TEXT NOT NULL,
+      region TEXT NOT NULL,
+      quote TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      claim TEXT,
+      verdict TEXT NOT NULL,
+      confidence REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_policy_drafts_status ON policy_drafts(status, created_at);
+    CREATE TABLE IF NOT EXISTS policy_vectors (
+      policy_id TEXT PRIMARY KEY,
+      vector TEXT NOT NULL,
+      model TEXT,
+      dim INTEGER NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   // 旧库升级：已有 .data/smart-ai.sqlite 里没有 guidance 列，按需补列，不动历史数据。
-  const taskColumns = db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name?: unknown }>;
-  if (!taskColumns.some((column) => String(column.name) === "guidance")) {
-    db.exec("ALTER TABLE tasks ADD COLUMN guidance TEXT");
-  }
+  const addColumn = (table: string, column: string, definition: string) => {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>;
+    if (!columns.some((item) => String(item.name) === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  };
+  addColumn("tasks", "guidance", "TEXT");
+  addColumn("tasks", "agent_trace", "TEXT");
+  addColumn("policies", "last_verified_at", "TEXT");
+  addColumn("policies", "verify_status", "TEXT");
+  addColumn("policies", "official_domain", "TEXT");
 
   // 内置条目按 policy_id 增量入库：新增条目自动补齐，已有条目（含管理员改动）不会被覆盖。
   const insert = db.prepare(`
@@ -158,20 +230,22 @@ function rowToTask(row: Record<string, unknown>): StoredTask {
     analysisSource: row.analysis_source === "deepseek" ? "deepseek" : "rules",
     aiSummary: row.ai_summary ? String(row.ai_summary) : null,
     guidance: parseJson<Guidance | null>(row.guidance ? String(row.guidance) : null, null),
+    agentTrace: row.agent_trace ? String(row.agent_trace) : null,
   };
 }
 
 export function saveTask(task: StoredTask) {
   getDb().prepare(`
-    INSERT INTO tasks (id, owner, message, service_type, title, status, risk_level, missing_fields, known_facts, evidence, plan, created_at, user_confirmed, region, year, analysis_source, ai_summary, guidance)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO tasks (id, owner, message, service_type, title, status, risk_level, missing_fields, known_facts, evidence, plan, created_at, user_confirmed, region, year, analysis_source, ai_summary, guidance, agent_trace)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       owner=excluded.owner, message=excluded.message, service_type=excluded.service_type,
       title=excluded.title, status=excluded.status, risk_level=excluded.risk_level,
       missing_fields=excluded.missing_fields, known_facts=excluded.known_facts,
       evidence=excluded.evidence, plan=excluded.plan, user_confirmed=excluded.user_confirmed,
       region=excluded.region, year=excluded.year, analysis_source=excluded.analysis_source,
-      ai_summary=excluded.ai_summary, guidance=excluded.guidance, created_at=excluded.created_at
+      ai_summary=excluded.ai_summary, guidance=excluded.guidance, created_at=excluded.created_at,
+      agent_trace=excluded.agent_trace
   `).run(
     task.id,
     task.owner,
@@ -191,6 +265,7 @@ export function saveTask(task: StoredTask) {
     task.analysisSource,
     task.aiSummary,
     task.guidance ? JSON.stringify(task.guidance) : null,
+    task.agentTrace,
   );
   return task;
 }
@@ -206,7 +281,10 @@ export function deleteTask(id: string) {
 
 export function purgeExpiredTasks() {
   const cutoff = new Date(Date.now() - 86400000).toISOString();
-  getDb().prepare("DELETE FROM tasks WHERE created_at < ?").run(cutoff);
+  const db = getDb();
+  db.prepare("DELETE FROM tasks WHERE created_at < ?").run(cutoff);
+  // 核验记录随任务一起过期，避免表无限增长。
+  db.prepare("DELETE FROM verifications WHERE task_id NOT IN (SELECT id FROM tasks)").run();
 }
 
 export function listPolicies(): PolicyEvidence[] {
@@ -223,6 +301,7 @@ export function listPolicies(): PolicyEvidence[] {
     section: row.section ? String(row.section) : undefined,
     relevance: Number(row.relevance) || 1,
     applicabilityReason: String(row.applicability_reason),
+    origin: "local" as const,
   }));
 }
 
@@ -263,4 +342,136 @@ export function recordAuditRow(taskId: string, eventType: string, riskLevel: str
 export function listAuditRows(taskId: string) {
   return getDb().prepare("SELECT task_id, event_type, risk_level, created_at FROM audit_events WHERE task_id = ? ORDER BY id ASC")
     .all(taskId) as Array<{ task_id: string; event_type: string; risk_level: string | null; created_at: string }>;
+}
+
+/**
+ * 核验记录：只存结论与官方原文出处，不存用户原话，
+ * 便于答辩时逐条追溯“哪条结论在什么时候被哪一页官网核验过”。
+ */
+export function recordVerificationRow(row: VerificationRow) {
+  getDb().prepare(`
+    INSERT INTO verifications (task_id, policy_id, claim, verdict, confidence, provider, note, sources, checked_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    row.taskId,
+    row.policyId,
+    row.claim.slice(0, 500),
+    row.verdict,
+    row.confidence,
+    row.provider,
+    row.note.slice(0, 500),
+    JSON.stringify(row.sources.slice(0, 3)),
+    row.checkedAt,
+  );
+}
+
+export function listVerificationRows(taskId: string): VerificationRow[] {
+  const rows = getDb().prepare("SELECT * FROM verifications WHERE task_id = ? ORDER BY id ASC").all(taskId) as Record<string, unknown>[];
+  return rows.map((row) => ({
+    taskId: String(row.task_id),
+    policyId: String(row.policy_id),
+    claim: String(row.claim),
+    verdict: String(row.verdict) as VerificationVerdict,
+    confidence: Number(row.confidence) || 0,
+    provider: row.provider ? String(row.provider) : null,
+    note: String(row.note),
+    sources: parseJson<VerificationRow["sources"]>(String(row.sources), []),
+    checkedAt: String(row.checked_at),
+  }));
+}
+
+export function findPendingDraft(sourceUrl: string, region: string, serviceType: string): PolicyDraft | undefined {
+  const row = getDb().prepare(
+    "SELECT * FROM policy_drafts WHERE source_url = ? AND region = ? AND service_type = ? AND status = 'pending' LIMIT 1",
+  ).get(sourceUrl, region, serviceType) as Record<string, unknown> | undefined;
+  return row ? rowToDraft(row) : undefined;
+}
+
+function rowToDraft(row: Record<string, unknown>): PolicyDraft {
+  return {
+    id: String(row.id),
+    policyId: row.policy_id ? String(row.policy_id) : null,
+    title: String(row.title),
+    serviceType: String(row.service_type),
+    region: String(row.region),
+    quote: String(row.quote),
+    sourceUrl: String(row.source_url),
+    claim: row.claim ? String(row.claim) : null,
+    verdict: String(row.verdict) as VerificationVerdict,
+    confidence: Number(row.confidence) || 0,
+    status: String(row.status) as PolicyDraft["status"],
+    createdAt: String(row.created_at),
+    reviewedAt: row.reviewed_at ? String(row.reviewed_at) : null,
+  };
+}
+
+/** 联网核验命中的官方原文先落草稿，人工审核后才进政策库（L3 回流闭环）。 */
+export function savePolicyDraft(draft: Omit<PolicyDraft, "status" | "reviewedAt">): PolicyDraft {
+  const existing = findPendingDraft(draft.sourceUrl, draft.region, draft.serviceType);
+  if (existing) return existing;
+  getDb().prepare(`
+    INSERT INTO policy_drafts (id, policy_id, title, service_type, region, quote, source_url, claim, verdict, confidence, status, created_at, reviewed_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL)
+  `).run(
+    draft.id,
+    draft.policyId,
+    draft.title.slice(0, 200),
+    draft.serviceType,
+    draft.region,
+    draft.quote.slice(0, 2000),
+    draft.sourceUrl,
+    draft.claim ? draft.claim.slice(0, 500) : null,
+    draft.verdict,
+    draft.confidence,
+    draft.createdAt,
+  );
+  return { ...draft, status: "pending", reviewedAt: null };
+}
+
+export function listPolicyDrafts(status: PolicyDraft["status"] | "all" = "pending"): PolicyDraft[] {
+  const rows = status === "all"
+    ? getDb().prepare("SELECT * FROM policy_drafts ORDER BY created_at DESC").all() as Record<string, unknown>[]
+    : getDb().prepare("SELECT * FROM policy_drafts WHERE status = ? ORDER BY created_at DESC").all(status) as Record<string, unknown>[];
+  return rows.map(rowToDraft);
+}
+
+export function getPolicyDraft(id: string): PolicyDraft | undefined {
+  const row = getDb().prepare("SELECT * FROM policy_drafts WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  return row ? rowToDraft(row) : undefined;
+}
+
+export function reviewPolicyDraft(id: string, status: "adopted" | "rejected"): PolicyDraft | undefined {
+  getDb().prepare("UPDATE policy_drafts SET status = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'")
+    .run(status, new Date().toISOString(), id);
+  return getPolicyDraft(id);
+}
+
+/** 采纳草稿后同步标记本地条目的核验时间，证据面板据此显示“已核验”。 */
+export function markPolicyVerified(policyId: string, status: VerificationVerdict, domain: string | null, checkedAt: string) {
+  getDb().prepare("UPDATE policies SET last_verified_at = ?, verify_status = ?, official_domain = ? WHERE policy_id = ?")
+    .run(checkedAt, status, domain, policyId);
+}
+
+export function savePolicyVector(policyId: string, vector: number[], model: string) {
+  getDb().prepare(`
+    INSERT INTO policy_vectors (policy_id, vector, model, dim, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(policy_id) DO UPDATE SET
+      vector=excluded.vector, model=excluded.model, dim=excluded.dim, updated_at=excluded.updated_at
+  `).run(policyId, JSON.stringify(vector), model, vector.length, new Date().toISOString());
+}
+
+export function listPolicyVectors(): Array<{ policyId: string; vector: number[] }> {
+  const rows = getDb().prepare("SELECT policy_id, vector FROM policy_vectors").all() as Array<Record<string, unknown>>;
+  const out: Array<{ policyId: string; vector: number[] }> = [];
+  for (const row of rows) {
+    const vector = parseJson<number[]>(String(row.vector), []);
+    if (Array.isArray(vector) && vector.length > 0) out.push({ policyId: String(row.policy_id), vector });
+  }
+  return out;
+}
+
+export function countPolicyVectors(): number {
+  const row = getDb().prepare("SELECT COUNT(*) AS n FROM policy_vectors").get() as { n?: unknown } | undefined;
+  return Number(row?.n) || 0;
 }

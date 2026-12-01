@@ -1,8 +1,11 @@
 import { z } from "zod";
-import type { PolicyEvidence } from "@/lib/rag/types";
-import { requestDeepSeekJson, deepseekConfigured } from "@/lib/ai/deepseek";
-import { searchWeb, type WebSearchOutcome } from "@/lib/ai/web-search";
-import { regionMatches } from "@/lib/rag/retriever";
+import type { PolicyCoverage, PolicyEvidence } from "@/lib/rag/types";
+import { requestDeepSeekJson, deepseekConfigured, deepseekSupportsTools } from "@/lib/ai/deepseek";
+import type { WebSearchOutcome } from "@/lib/ai/web-search";
+import { regionMatches, policyCoverage } from "@/lib/rag/retriever";
+import { evidenceToClaims, verifyClaims, webVerifyEnabled } from "@/lib/skills/web-verify";
+import { runToolLoop } from "@/lib/ai/tool-loop";
+import type { SkillContext, SkillTraceEntry } from "@/lib/skills/types";
 
 /**
  * 解答生成：把右侧“依据与材料”面板里的政策证据当作本地知识库，
@@ -34,6 +37,17 @@ export type GuidanceReply = {
   createdAt: string;
 };
 
+/** 一条结论 → 它引用的本地条目。服务端按 policyId 白名单校验，模型写不出“不存在的依据”。 */
+export type GuidanceClaim = { text: string; citeIds: string[] };
+
+export type AgentTrace = {
+  mode: "tools" | "single-turn" | "rules";
+  rounds: number;
+  toolCalls: number;
+  skills: string[];
+  aborted: string | null;
+};
+
 export type Guidance = {
   understanding: string;
   questions: GuidanceQuestion[];
@@ -41,15 +55,24 @@ export type Guidance = {
   materials: string[];
   riskNotes: string[];
   citations: string[];
+  claims: GuidanceClaim[];
   replies: GuidanceReply[];
   localCoverage: boolean;
   answered: boolean;
   generatedBy: "deepseek" | "rules";
   web: WebSearchOutcome;
+  agentTrace: AgentTrace;
   updatedAt: string;
 };
 
 export type GuidanceAnswer = { question: string; answer: string };
+
+/** 联网核验后的证据集合：核验结论挂在每条证据上，会一起落库供证据面板展示。 */
+export type PreparedEvidence = {
+  evidence: PolicyEvidence[];
+  web: WebSearchOutcome;
+  coverage: PolicyCoverage;
+};
 
 export type GuidanceInput = {
   message: string;
@@ -59,6 +82,12 @@ export type GuidanceInput = {
   evidence: PolicyEvidence[];
   aiSummary?: string;
   answered?: GuidanceAnswer[];
+  taskId?: string;
+  coverage?: PolicyCoverage;
+  /** 已经算过的核验结果，避免上层与 generateGuidance 重复联网。 */
+  prepared?: PreparedEvidence;
+  /** auto = 本地库未覆盖时才核验；always = 用户主动要求核验；off = 关闭。 */
+  verify?: "auto" | "always" | "off";
 };
 
 const SERVICE_LABEL: Record<string, string> = {
@@ -87,7 +116,12 @@ const guidanceModelSchema = z.object({
   })).default([]),
   materials: z.array(z.string()).default([]),
   riskNotes: z.array(z.string()).default([]),
+  citationIds: z.array(z.string()).default([]),
   citationTitles: z.array(z.string()).default([]),
+  claims: z.array(z.object({
+    text: z.string().default(""),
+    citeIds: z.array(z.string()).default([]),
+  })).default([]),
 });
 
 const SYSTEM_PROMPT = `你是“Smart AI（明白办）”的政务办理引导员。服务对象多是老年人、残障人士和很少上网的人，你要把一件事讲到他“照着做就能办成”。
@@ -101,7 +135,10 @@ const SYSTEM_PROMPT = `你是“Smart AI（明白办）”的政务办理引导�
 6. 语言：短句、大白话，一件事一句话；必须出现的术语要用一句话解释（例如“统筹地区，就是给你办医保的那个市或县”）；不要用“赋能、闭环、抓手”这类词；不要用表情符号。
 7. 先问清楚再给路径：第一轮输出 3 到 6 个澄清问题；如果用户已经回答过一轮，最多再问 2 个，信息足够时直接返回空数组。问题要围绕“到底办哪件事、给谁办、在哪办、什么时候办、有没有特殊身份”，每个问题说明为什么问，并给出 2 到 5 个可直接点击的短选项（每个不超过 12 个字；不要写“其他”，界面会自动补）。问题必须用第二人称直接问用户（“您……”），不要用“老人/他/家属”这类第三人称描述用户，也不要替用户陈述（反例：老人行动不便，怎么办理更方便？）。
 8. 再给全流程：5 到 8 步，按真实办理顺序排列；每一步写清做什么、去哪里办、带什么、大概多久、办不成怎么办；where 必须写具体可去的地点（如“街道便民服务中心”“医保经办窗口”，可带官网/App 名称），不需要出门的就写“在家整理”或“手机上办理”，不要留空或写“—”.步骤必须结合用户已确认的回答给出具体做法：选了自己去办就写窗口办理，选了代办就补代办材料和委托要求，人户分离就加异地备案，属于低保/特困/脱贫人口就先确认参保资助，已完成困难认定就跳过认定环节；不要输出与回答无关的通用模板。
-9. 只输出 JSON，不要 Markdown 代码块，不要任何解释文字。
+9. 你可以调用工具补查资料：先用 policy_search 检索本地政策库，结果不足或线索不对时改写检索词再查一次（总共不超过三四次）；需要某条目的完整表述用 policy_get；判断本地是否收录某地区时用 policy_coverage。引用时只能使用工具返回的 policyId，不得编造 id。
+10. 本地条目标注了【核验结论】：标为“冲突”的条目不得当作确定事实，必须在 riskNotes 里写明“官网原文与本地条目不一致，以官网为准并请人工确认”；标为“无法核验”的可以正常使用，但不要写成“最新标准”。
+11. claims 用于交代“哪句结论来自哪条依据”：每条对应一句会出现在 understanding 或 steps 里的结论，citeIds 只能填给定的 policyId；没有依据的结论不要写进 claims。
+12. 只输出 JSON，不要 Markdown 代码块，不要任何解释文字。
 
 JSON 字段：
 {
@@ -110,22 +147,43 @@ JSON 字段：
   "steps": [{ "title": "第1步：……", "detail": "具体怎么做", "where": "去哪办/找谁办", "materials": ["这一步要带的材料"], "note": "容易卡住的地方或注意事项" }],
   "materials": ["去之前要准备的全部材料，去重后列出"],
   "riskNotes": ["时效、地区差异、资格、费用等风险提醒"],
-  "citationTitles": ["本次用到的本地知识库条目标题，必须与给定标题完全一致"]
+  "claims": [{ "text": "一条结论", "citeIds": ["policyId"] }],
+  "citationIds": ["本次用到的本地知识库条目的 policyId，必须与给定 id 完全一致"]
 }`;
+
+function verificationLine(item: PolicyEvidence): string {
+  const verification = item.verification;
+  if (!verification) return "";
+  const site = verification.sources[0];
+  const label = verification.verdict === "consistent"
+    ? "一致"
+    : verification.verdict === "conflicting"
+      ? "冲突（以官网为准，需人工确认）"
+      : "无法核验";
+  const origin = site ? `${site.title} ${site.url}｜${site.retrievedAt.slice(0, 10)} 抓取` : "未取到官方页面";
+  return `核验结论：${label}｜${origin}｜摘录：${site?.snippet ?? "无"}`;
+}
 
 function buildUserPrompt(input: GuidanceInput, web: WebSearchOutcome): string {
   const evidenceLines = input.evidence.length
     ? input.evidence.map((item, index) => [
-      `[${index + 1}] 标题：${item.title}`,
+      `[${index + 1}] id：${item.policyId}｜标题：${item.title}`,
       `地区：${item.region ?? "全国"}｜事项：${SERVICE_LABEL[item.serviceType] ?? item.serviceType}`,
       `适用范围：${item.applicabilityReason}`,
       `条款摘要：${item.quote}`,
-    ].join("｜"))
+      verificationLine(item),
+    ].filter(Boolean).join("｜"))
     : ["（本地知识库没有命中条目，请只输出澄清问题，steps 留空，并说明需要补充地区或事项。）"];
+
+  const coverageText = input.coverage
+    ? input.coverage.covered
+      ? `本地库已收录（本地 ${input.coverage.localCount} 条、全国 ${input.coverage.nationalCount} 条）`
+      : `本地库未收录该地区专门条目（全国 ${input.coverage.nationalCount} 条），地方标准需向当地确认`
+    : "未检查覆盖率";
 
   const webLines = web.used
     ? web.results.map((item, index) => `[${index + 1}] ${item.title}｜${item.snippet}｜${item.url}`)
-    : ["本次未启用联网核验，请只依据本地知识库作答。"];
+    : [web.note ?? "本次未启用联网核验，请只依据本地知识库作答。"];
 
   const answeredLines = input.answered?.length
     ? input.answered.map((item) => `问：${item.question}｜答：${item.answer}`)
@@ -137,15 +195,16 @@ function buildUserPrompt(input: GuidanceInput, web: WebSearchOutcome): string {
     `事项类型：${SERVICE_LABEL[input.serviceType] ?? input.serviceType}`,
     `办理地区：${input.region?.trim() || "未提供"}`,
     `办理年份：${input.year?.trim() || "未提供"}`,
+    `本地库覆盖：${coverageText}`,
     input.aiSummary ? `已掌握的诉求概括：${input.aiSummary}` : "",
     "",
     answeredLines.length ? "【用户已确认的回答（不要再问同样的问题）】" : "",
     ...answeredLines,
     "",
-    "【本地知识库（唯一政策依据）】",
+    "【本地知识库（唯一政策依据，引用只能写这里的 id）】",
     evidenceLines.join("\n"),
     "",
-    "【联网结果（仅作线索，不得当作结论）】",
+    "【联网核验（仅作核验线索，不得当作结论）】",
     webLines.join("\n"),
     "",
     answeredLines.length
@@ -397,7 +456,7 @@ function renumber(steps: GuidanceStep[]): GuidanceStep[] {
   return steps.map((step) => ({ ...step, title: stripStepNumber(step.title) }));
 }
 
-export function offlineGuidance(input: GuidanceInput): Guidance {
+export function offlineGuidance(input: GuidanceInput, trace: Partial<AgentTrace> = {}): Guidance {
   const profile = offlineProfile(input.serviceType, input.region);
   const label = SERVICE_LABEL[input.serviceType] ?? SERVICE_LABEL.unknown;
   const regionText = input.region?.trim() || "办理地区";
@@ -418,11 +477,13 @@ export function offlineGuidance(input: GuidanceInput): Guidance {
     materials: tuned.materials,
     riskNotes: withCoverage(input, tuned.risks),
     citations: pickCitations(input),
+    claims: [],
     replies: [],
     localCoverage: !coverageNote(input),
     answered: Boolean(input.answered?.length),
     generatedBy: "rules",
     web: { used: false, provider: null, results: [], note: "本次未启用联网核验。" },
+    agentTrace: { mode: "rules", rounds: 0, toolCalls: 0, skills: [], aborted: null, ...trace },
     updatedAt: new Date().toISOString(),
   };
 }
@@ -433,6 +494,30 @@ function matchCitations(titles: string[], evidence: PolicyEvidence[]): string[] 
     .filter((title) => title.length > 3)
     .filter((title) => evidence.some((item) => item.title.includes(title) || title.includes(item.title)));
   return Array.from(new Set(matched)).slice(0, 6);
+}
+
+/** 引用改成 policyId 白名单：模型写错标题不再算依据，编造的 id 直接丢弃。 */
+function citationsFromIds(ids: string[], evidence: PolicyEvidence[]): string[] {
+  const titles = new Map(evidence.map((item) => [item.policyId, item.title]));
+  const matched = ids
+    .map((id) => titles.get(clip(id, 120)))
+    .filter((title): title is string => Boolean(title));
+  return Array.from(new Set(matched)).slice(0, 6);
+}
+
+function sanitizeClaims(
+  raw: Array<{ text: string; citeIds: string[] }>,
+  evidence: PolicyEvidence[],
+): { claims: GuidanceClaim[]; unsupported: number } {
+  const valid = new Set(evidence.map((item) => item.policyId));
+  const claims = raw
+    .map((item) => ({
+      text: clip(item.text, 240),
+      citeIds: Array.from(new Set(item.citeIds.map((id) => clip(id, 120)).filter((id) => valid.has(id)))).slice(0, 4),
+    }))
+    .filter((item) => item.text.length > 4)
+    .slice(0, 8);
+  return { claims, unsupported: claims.filter((item) => item.citeIds.length === 0).length };
 }
 
 function sanitizeOptions(options: string[]): string[] {
@@ -446,6 +531,7 @@ function sanitize(
   model: z.infer<typeof guidanceModelSchema>,
   input: GuidanceInput,
   web: WebSearchOutcome,
+  agentTrace: AgentTrace,
 ): Guidance | null {
   const questions = model.questions
     .map((item) => ({
@@ -485,47 +571,153 @@ function sanitize(
     mergedQuestions = [...questions, ...fallback.questions.filter((item) => !questions.some((asked) => asked.question === item.question))].slice(0, 6);
   }
 
-  const matched = matchCitations(model.citationTitles, input.evidence);
+  const byId = citationsFromIds(model.citationIds, input.evidence);
+  const matched = byId.length ? byId : matchCitations(model.citationTitles, input.evidence);
+  const { claims, unsupported } = sanitizeClaims(model.claims, input.evidence);
+  const riskNotes = model.riskNotes.map((item) => clip(item, 200)).filter(Boolean);
+  if (unsupported > 0) riskNotes.push(`有 ${unsupported} 条结论暂时对不上本地条目，建议以经办窗口答复为准。`);
 
   return {
     understanding,
     questions: mergedQuestions,
     steps,
     materials: model.materials.map((item) => clip(item, 60)).filter(Boolean).slice(0, 12),
-    riskNotes: withCoverage(input, model.riskNotes.map((item) => clip(item, 200)).filter(Boolean)),
+    riskNotes: withCoverage(input, riskNotes),
     citations: matched.length ? matched : pickCitations(input),
+    claims,
     replies: [],
     localCoverage: !coverageNote(input),
     answered: Boolean(input.answered?.length),
     generatedBy: "deepseek",
     web,
+    agentTrace,
     updatedAt: new Date().toISOString(),
   };
 }
 
+function skillNames(trace: SkillTraceEntry[]): string[] {
+  return Array.from(new Set(trace.map((item) => item.name)));
+}
+
+/**
+ * 准备证据：算覆盖率 → 按条件决定是否联网核验 → 把结论挂回每条证据。
+ * 单独抽出来，是为了让任务里存下的证据与模型看到的证据完全一致。
+ */
+export async function prepareEvidence(input: GuidanceInput): Promise<PreparedEvidence> {
+  const asOf = input.year ? new Date(`${input.year}-12-31`) : new Date();
+  const coverage = input.coverage ?? policyCoverage(input.serviceType, input.region, asOf);
+  const mode = input.verify ?? "auto";
+  const webAllowed = webVerifyEnabled() && mode !== "off";
+  // 自动核验只在有模型时触发：纯规则兜底路径不该让用户等一次网页抓取。
+  // 用户主动点“核验官网原文”时（always）不受此限制。
+  const autoVerify = webAllowed && deepseekConfigured();
+  const shouldVerify = webAllowed && input.evidence.length > 0 && (mode === "always" || (autoVerify && !coverage.covered));
+
+  let evidence = input.evidence;
+  let web: WebSearchOutcome = {
+    used: false,
+    provider: null,
+    results: [],
+    note: webAllowed
+      ? "本次未触发联网核验：本地库已收录该地区条目。需要核对官网原文时可手动核验。"
+      : "本次未启用联网核验，仅依据本地知识库作答。",
+  };
+
+  if (shouldVerify) {
+    try {
+      const verified = await verifyClaims(evidenceToClaims(evidence.slice(0, 2)), {
+        taskId: input.taskId ?? "unknown",
+        region: input.region,
+        year: input.year,
+        serviceType: input.serviceType,
+        regionCovered: coverage.covered,
+      });
+      evidence = evidence.map((item) => ({ ...item, verification: verified.results.get(item.policyId) ?? null }));
+      web = verified.web;
+    } catch {
+      web = { used: false, provider: null, results: [], note: "联网核验暂时不可用，本次仅依据本地知识库作答。" };
+    }
+  }
+
+  return { evidence, web, coverage };
+}
+
+/**
+ * 生成解答：先按“覆盖率 + 用户意愿”决定是否联网核验，再让模型带着工具去推理。
+ *
+ * 三条路径都保留：
+ * 1) 支持 tools → 模型自主检索/核验，最多 4 轮；
+ * 2) 不支持 tools 或循环中止 → 单轮预检索（原有行为）；
+ * 3) 未配置模型或连续失败 → 规则兜底。
+ */
 export async function generateGuidance(input: GuidanceInput): Promise<Guidance> {
-  const web = await searchWeb(
-    [SERVICE_LABEL[input.serviceType] ?? "", input.region ?? "", "办理流程 所需材料 官方"].filter(Boolean).join(" "),
-  );
+  const prepared = input.prepared ?? await prepareEvidence(input);
+  const asOf = input.year ? new Date(`${input.year}-12-31`) : new Date();
+  const evidence = prepared.evidence;
+  const web = prepared.web;
+  const coverage = prepared.coverage;
+  const mode = input.verify ?? "auto";
+  const webAllowed = webVerifyEnabled() && mode !== "off";
+  const enriched: GuidanceInput = { ...input, evidence, coverage };
+  const deadlineAt = Date.now() + (Number(process.env.AGENT_DEADLINE_MS) || 12000);
 
-  if (!deepseekConfigured()) return { ...offlineGuidance(input), web: web.used ? web : offlineGuidance(input).web };
+  if (!deepseekConfigured()) return { ...offlineGuidance(enriched), web };
 
-  const json = await requestDeepSeekJson(SYSTEM_PROMPT, buildUserPrompt(input, web), {
+  if (deepseekSupportsTools()) {
+    const context: SkillContext = {
+      taskId: input.taskId ?? "unknown",
+      serviceType: input.serviceType,
+      region: input.region,
+      year: input.year,
+      asOf,
+      webAllowed,
+      deadlineAt,
+      trace: [],
+    };
+    const loop = await runToolLoop({
+      system: SYSTEM_PROMPT,
+      user: buildUserPrompt(enriched, web),
+      context,
+      maxTokens: 2400,
+      temperature: 0.2,
+      deadlineMs: Math.max(2000, deadlineAt - Date.now()),
+    });
+    const parsed = loop.json ? guidanceModelSchema.safeParse(loop.json) : null;
+    if (parsed?.success) {
+      const tuned = sanitize(parsed.data, enriched, web, {
+        mode: "tools",
+        rounds: loop.rounds,
+        toolCalls: loop.toolCalls,
+        skills: skillNames(context.trace),
+        aborted: loop.aborted,
+      });
+      if (tuned) return tuned;
+    }
+    if (process.env.DEEPSEEK_DEBUG === "1") console.error("[guidance] tool-loop fallback", loop.aborted);
+  }
+
+  const json = await requestDeepSeekJson(SYSTEM_PROMPT, buildUserPrompt(enriched, web), {
     maxTokens: 2200,
     temperature: 0.2,
     timeoutMs: 40000,
   });
   if (!json) {
     if (process.env.DEEPSEEK_DEBUG === "1") console.error("[guidance] no model json");
-    return { ...offlineGuidance(input), web };
+    return { ...offlineGuidance(enriched, { aborted: "no_json" }), web };
   }
 
   const parsed = guidanceModelSchema.safeParse(json);
   if (!parsed.success) {
     if (process.env.DEEPSEEK_DEBUG === "1") console.error("[guidance] schema", JSON.stringify(parsed.error.issues.slice(0, 3)));
-    return { ...offlineGuidance(input), web };
+    return { ...offlineGuidance(enriched, { aborted: "schema" }), web };
   }
-  const tunedGuidance = sanitize(parsed.data, input, web);
+  const tunedGuidance = sanitize(parsed.data, enriched, web, {
+    mode: "single-turn",
+    rounds: 1,
+    toolCalls: 0,
+    skills: [],
+    aborted: null,
+  });
   if (!tunedGuidance && process.env.DEEPSEEK_DEBUG === "1") {
     console.error("[guidance] sanitize-null", JSON.stringify({
       keys: Object.keys(parsed.data ?? {}),
@@ -534,7 +726,7 @@ export async function generateGuidance(input: GuidanceInput): Promise<Guidance> 
       understandingLength: parsed.data?.understanding?.length,
     }));
   }
-  return tunedGuidance ?? { ...offlineGuidance(input), web };
+  return tunedGuidance ?? { ...offlineGuidance(enriched, { aborted: "sanitize" }), web };
 }
 
 const FOLLOWUP_PROMPT = `你是“Smart AI（明白办）”的政务办理引导员，正在回答用户对刚才办理指引的追问。
