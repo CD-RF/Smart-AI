@@ -57,7 +57,8 @@ async function run() {
     "> 评测只验证检索边界（事项、地区、时间、拒答），不代表政策原文的法律正确性；正式上线前需由业务人员复核政策库。",
     "",
   ].join("\n");
-  fs.writeFileSync(path.join(process.cwd(), "docs/final/evaluation.md"), report, "utf8");
+  // 结果直接打到 stdout，不落文件：仓库只保留代码与 README。
+  console.log(report);
   console.log(`RESULT ${passed}/${rows.length}`);
   if (passed !== rows.length) process.exit(1);
 }

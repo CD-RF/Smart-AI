@@ -13,6 +13,12 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:performance": "node scripts/performance.mjs",
+    "eval:rag": "tsx scripts/evaluate-rag.ts",
+    "eval:vision": "tsx scripts/eval-vision.ts",
+    "policies:fetch": "tsx scripts/fetch-policies.ts",
+    "policies:embed": "tsx scripts/embed-policies.ts",
+    "fixtures:material": "node scripts/make-material-fixtures.mjs",
+    "mcp": "node mcp/server.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -30,6 +36,7 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",
+    "@napi-rs/canvas": "^0.1.80",
     "@playwright/test": "^1.64.1",
     "@types/node": "^22.15.18",
     "@types/pdf-parse": "^1.1.5",

@@ -6,7 +6,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.8-blue)
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.12-339933)
 ![Storage](https://img.shields.io/badge/Storage-SQLite-044a64)
-![Tests](https://img.shields.io/badge/tests-25%20unit%20%2B%2010%20e2e-brightgreen)
+![Tests](https://img.shields.io/badge/tests-49%20unit%20%2B%2010%20e2e-brightgreen)
 
 Smart AI 不回答政策问题，而是产出一份可确认、可追溯的办理任务：先用一句话或一份材料说清要办什么，
 再通过 3 到 6 个点选问题补齐关键信息，随后检索本地政策库、核对材料、给出从第一步到最后一步的办理顺序。
@@ -36,7 +36,7 @@ https://wbapp-551hbcyvpjrcfwqseim6oe.app.workbuddy.host/?sharecode=6HHKLUBS53
 - [部署](#部署)
 - [已知边界](#已知边界)
 - [团队与赛事信息](#团队与赛事信息)
-- [文档](#文档)
+- [接口与脚本说明](#接口与脚本说明)
 - [许可与使用](#许可与使用)
 
 ---
@@ -96,9 +96,15 @@ https://wbapp-551hbcyvpjrcfwqseim6oe.app.workbuddy.host/?sharecode=6HHKLUBS53
 | 点选澄清 | 每题 4 到 5 个可点选项，最后一屏可自由补充；答完才展示结论 | 任务工作台 |
 | 个性化办理顺序 | 按回答插入步骤：异地备案、参保资助、代办材料、评残前置等 | 任务工作台 |
 | 材料上传与解析 | 弹窗批量选文件或图片，逐项勾选后上传；PDF、DOCX、TXT 抽文字，扫描件渲染后 OCR | 上传弹窗 |
+| 材料字段抽取 | 图片直接读成结构化字段（证件类型、年度、金额、签发单位、印章），OCR 之外的视觉通道 | 材料报告 |
+| 材料字段核对 | 凭证年度与本次办理年度不一致、缺印章时直接标「需核对」，不停留在“有没有这张纸” | 材料报告 |
+| 流式进度 | 理解 → 检索 → 核验 → 生成四阶段实时反馈，失败自动回退普通请求 | 任务工作台 |
+| MCP Server | 政策检索能力按 MCP 协议对外暴露，第三方 Agent 可直接复用 | `mcp/server.mjs` |
 | 材料核对报告 | 按模块列出关键材料命中情况、识别到的日期金额电话、缺失项与下一步 | 报告卡片 |
 | 政策证据链 | 每条结论附本地库条目标题、适用地区、有效期与原文链接 | 证据面板 |
-| 联网核验 | Tavily、博查、Serper，无 Key 时走搜狗；结果只作线索，与本地证据分开标注 | 解答底部 |
+| 政策库 Skill | 检索、取条款、查覆盖率做成模型可调用的工具，模型会自己改写检索词再查 | `lib/skills/` |
+| 联网核验 | 抓官方域名原文做比对，给出“一致 / 冲突 / 无法核验”结论；冲突不覆盖本地条目 | 证据徽标 + 解答底部 |
+| 核验回流 | 官网原文先落草稿，人工口令审核后才入库 | `/admin/policies/drafts` |
 | 地图落点 | 按地点类型与当前城市生成高德搜索链接，不编造门牌号 | 每个办理步骤 |
 | 政策资料库 | 只读浏览，按事项筛选、可跳原文、支持关键词搜索；写接口默认关闭 | `/admin/policies` |
 | 风险确认 | 涉及医疗、费用、资格的任务，必须勾选“已了解办理范围”才能记录 | 证据面板 |
@@ -118,6 +124,8 @@ https://wbapp-551hbcyvpjrcfwqseim6oe.app.workbuddy.host/?sharecode=6HHKLUBS53
 | 浏览器 | Chrome、Edge 或 Safari 最新版 | 语音输入与播报建议用 Chrome、Edge |
 
 内存建议 2 GB 以上：扫描件 OCR 时 tesseract 占用较高。
+
+依赖清单以 `package.json` 与 `package-lock.json` 为准，`npm ci` 可完全复现；完整环境变量与默认值见 [`.env.example`](.env.example)。
 
 ### 三步跑起来
 
@@ -148,7 +156,7 @@ npm run start                  # 需要一个可写目录存放 SQLite 文件
 ```bash
 curl -s localhost:3000/api/health
 # {"status":"ok","mode":"standalone","storage":"sqlite","modelConfigured":false,
-#  "modelProvider":"deepseek","documentParsing":true,"ocrEnabled":true,"policyCount":63}
+#  "modelProvider":"deepseek","documentParsing":true,"ocrEnabled":true,"policyCount":185}
 ```
 
 `status` 为 `ok` 表示服务与本地政策库都已就绪。
@@ -227,7 +235,7 @@ flowchart LR
 | UI | React 19 + 手写 CSS | 不引 UI 库，才能在 175% 字号和高对比模式下完全掌控布局 |
 | 存储 | SQLite（`node:sqlite`） | 零运维、单文件、可随容器挂载；任务与政策量级用不上独立数据库 |
 | 模型 | DeepSeek Chat（OpenAI 兼容） | 中文与 JSON 输出稳定、成本低，可换成 Ollama 或 vLLM |
-| 检索 | 自建混合检索 | 政策库只有 63 条，硬过滤加关键词加权比向量库更可控、可解释 |
+| 检索 | 自建混合检索 | 政策库 185 条，先用地区/事项/有效期硬过滤，再做关键词与语义召回；语义与重排是加分项，失败自动退回关键词 |
 | 文档 | `pdf-parse`、`mammoth`、`tesseract.js` | 纯本地解析，材料不出服务器 |
 | 测试 | Vitest + Playwright | 单测快；e2e 跑真实交互，顺带验证无障碍属性 |
 
@@ -246,8 +254,6 @@ audit_events  task_id / event_type / risk_level / created_at（不含正文）
 ---
 
 ## AI 方案
-
-详细论证见 [技术文档](docs/technical-report.pdf)，含选型对比、提示词约束、降级策略与创新点。
 
 ### 三条轨道，没 Key 也能用
 
@@ -275,7 +281,85 @@ audit_events  task_id / event_type / risk_level / created_at（不含正文）
 
 - 跨事项不串库：查学生资助不会返回医保条目。
 - 无适用证据时 fail-closed：明确告知“没有找到适用政策”，不给一个像样的答案。
-- 评测：10 组用例覆盖地区、时间、跨事项、无证据四类风险，通过率 10/10，见 [评测报告](docs/evaluation.md)。
+- 评测：10 组用例覆盖地区、时间、跨事项、无证据四类风险，通过率 10/10（`npx tsx scripts/evaluate-rag.ts` 可复现）。
+
+### 工具调用：检索从“前置步骤”变成“模型会用的 Skill”
+
+原来检索是写死的：拿用户原话查一次，top-6 直接喂给模型，召回不对模型也改不了。现在检索被包成工具：
+
+| Skill | 作用 |
+|---|---|
+| `policy_search` | 检索本地库，**检索词由模型改写**（“给低保的父亲交医保”→ “参保资助 低保 缴费标准”） |
+| `policy_get` | 按 `policyId` 下钻某条完整表述 |
+| `policy_coverage` | 查本地是否收录该地区，也是触发联网核验的判据 |
+| `web_verify` | 拿事实去官网核验，返回结论与原文摘录 |
+
+循环上限 4 轮、6 次调用、12 秒总预算，超预算强制输出最终 JSON。降级顺序：**支持 tools → 单轮预检索 → 规则兜底**；本地/私有端点默认走单轮（tools 支持不一致，需 `DEEPSEEK_TOOLS=true` 显式开启），`deepseek-reasoner` 直接判定不支持。每轮调用都记进 `agentTrace`，可在返回体里看到模型查了几次、查了什么。
+
+引用也从“标题模糊匹配”改成 **policyId 白名单**：模型输出的 `claims[].citeIds` 只要不在本次给定条目里就会被丢弃，编不出不存在的依据。
+
+### 联网核验：给结论，不给线索
+
+```text
+触发条件：本地库未收录该地区（且有模型） 或 用户点“核验官网原文”
+      ↓
+检索 → 只留官方域名（*.gov.cn，可用 WEB_VERIFY_DOMAIN_ALLOWLIST 追加）
+      ↓
+抓正文（去导航/脚本）→ 抽含该条目的段落 → 与本地条目比对数值与表述
+      ↓
+一致 / 冲突 / 无法核验
+```
+
+- **判据写死**：金额、比例、期限这类带单位的量严格比对，同级单位不同值即判冲突；官网没提到该条 → 无法核验，**不等于一致**。
+- **冲突不覆盖**：本地条目保持原样，冲突显式呈现在证据徽标与风险提示里，并要求人工确认。
+- **抓不到就是抓不到**：没有可用官方页面时界面写“未核验”，不会假装查过。
+- **回流**：官网原文先落 `policy_drafts`，需 `ADMIN_TOKEN` 人工审核后才入库（`/admin/policies/drafts`）。
+- 总耗时上限 6 秒、最多 3 页、结论缓存 24 小时；核验结果不影响“无 Key 也能跑”的规则路径。
+
+### 混合检索：关键词兜底，向量加分
+
+```text
+事项 + 地区 + 有效期硬过滤（不放松）
+      ↓
+关键词加权 → 融合 text-embedding-v3 语义相似度 → gte-rerank-v2 精排
+      ↓
+任一层失败即跳过，最终回退纯关键词
+```
+
+硬过滤在前，语义只在候选集里打分，所以「查学生资助不会返回医保条目」这条底线不受向量影响。没配 Key、向量表为空、接口超时，都自动回到关键词模式，结果集只会少不会错。
+
+### 多模态：材料从「一堆字」变成「一组字段」
+
+```text
+图片 → OCR 文字（保底） + qwen3-vl-plus 视觉抽取（结构化）
+      ↓
+字段：材料类型 / 姓名(掩码) / 证件尾号 / 所属年度 / 金额 / 签发单位 / 有无印章
+      ↓
+与本次办理年度比对 → 不一致直接标「需核对」
+```
+
+- 姓名与证件号由服务端强制掩码，不依赖模型自觉；
+- 只在图片 ≤ 4MB 时启用，超限退回 OCR，避免一次请求过久；
+- 视觉结果只用于材料自查，不参与政策结论生成。
+
+### 流式与思考过程可视化
+
+`/api/chat/stream` 按 SSE 推送四个阶段：理解 → 检索 → 核验 → 生成。前端读流渲染步骤条，任何异常（代理吞流、浏览器不支持、服务出错）都会自动回退 `/api/chat` 的普通 JSON 响应，功能不降级。输出仍是结构化 JSON，所以不推原始 token——推阶段比推字符更能说明「AI 在做什么」。
+
+### MCP：把政策能力交出去
+
+```json
+{
+  "mcpServers": {
+    "smart-ai-policy": {
+      "command": "node",
+      "args": ["<项目绝对路径>/mcp/server.mjs"]
+    }
+  }
+}
+```
+
+暴露 `policy_search`、`policy_get`、`policy_coverage` 三个只读工具，直连 SQLite 政策库，不联网、不接触用户材料。任何支持 MCP 的客户端都能复用它做政务政策检索，而不必重复维护语料与地区/年度过滤。
 
 ### 材料解析
 
@@ -323,15 +407,16 @@ app/
   api/                     tasks / chat / confirmations / documents / policies / health
 components/                任务工作台、上传弹窗、材料报告、政策库、隐私提示
 lib/
-  ai/                      DeepSeek 调用、澄清与步骤生成、联网核验
-  rag/                     混合检索
-  documents/               解析、OCR、材料报告、地区年份提取
+  ai/                      DeepSeek / 百炼调用、工具调用循环、流式、澄清与步骤生成
+  skills/                  Skill 契约与注册表（政策检索 / 取条款 / 覆盖率 / 联网核验）
+  rag/                     混合检索、覆盖率、向量索引
+  documents/               解析、OCR、视觉字段抽取、材料报告
   geo/                     地图搜索链接
-  policies/                63 条政策种子（基线 + 扩充）
+  policies/                185 条政策（内置 63 条种子 + 官方渠道抓取 122 条）
   security/                会话、脱敏、审计、风险
   store.ts                 SQLite 访问
-docs/                      技术文档、接口、环境、部署、评测、作品介绍
-scripts/                   启动、性能采样、检索评测脚本
+mcp/                       政策知识 MCP Server（stdio）
+scripts/                   启动、性能采样、检索评测、政策抓取、向量化、视觉评测
 tests/                     单元测试、端到端测试、评测用例
 deploy/                    Docker Compose + Caddy 生产部署
 ```
@@ -340,7 +425,7 @@ deploy/                    Docker Compose + Caddy 生产部署
 
 ## 配置项
 
-完整说明见 [docs/environment.md](docs/environment.md)。最小可用配置为空：不填任何变量也能运行。
+完整变量、默认值与最小配置见 [`.env.example`](.env.example)：最小可用配置为空，不填任何变量也能运行。
 
 | 变量 | 必填 | 默认 | 说明 |
 |---|---|---|---|
@@ -351,7 +436,18 @@ deploy/                    Docker Compose + Caddy 生产部署
 | `DEEPSEEK_TIMEOUT_MS` | 否 | `8000` | 单次模型调用超时，本地模型建议 30000 到 60000 |
 | `TAVILY_API_KEY`、`BOCHA_API_KEY`、`SERPER_API_KEY` | 否 | 空 | 联网核验，任选其一 |
 | `WEB_SEARCH_PROVIDER` | 否 | 自动 | 强制通道：`tavily`、`bocha`、`serper`、`sogou`、`bing` |
-| `WEB_SEARCH_DISABLED` | 否 | 空 | `true` 时完全关闭联网核验 |
+| `WEB_SEARCH_DISABLED` | 否 | 空 | `true` 时完全关闭联网检索与核验 |
+| `WEB_VERIFY_ENABLED` | 否 | `true` | `false` 时关闭官网核验；关闭后不再抓页面，只保留检索关闭前的行为 |
+| `WEB_VERIFY_DOMAIN_ALLOWLIST` | 否 | 空 | 追加官方域名，逗号分隔；默认只认 `*.gov.cn` |
+| `WEB_VERIFY_MAX_PAGES` | 否 | `3` | 单次核验最多抓几页官方页面 |
+| `WEB_VERIFY_TIMEOUT_MS` | 否 | `6000` | 单次核验总耗时上限（检索 + 抓页） |
+| `WEB_VERIFY_CACHE_TTL_MS` | 否 | `86400000` | 核验结论缓存时长 |
+| `DEEPSEEK_TOOLS` | 否 | 空 | 本地/私有端点默认不用 tools；设 `true` 才尝试工具调用 |
+| `AGENT_MAX_ROUNDS`、`AGENT_MAX_TOOL_CALLS`、`AGENT_DEADLINE_MS` | 否 | `4`、`6`、`12000` | 工具循环的轮数、调用次数与总预算 |
+| `DASHSCOPE_API_KEY` | 否 | 空 | 阿里云百炼 Key：视觉抽取、向量、重排共用；留空则全部退回 OCR + 关键词 |
+| `DASHSCOPE_VLM_MODEL` | 否 | `qwen3-vl-plus` | 材料图片结构化抽取模型 |
+| `DASHSCOPE_EMBEDDING_MODEL`、`DASHSCOPE_RERANK_MODEL` | 否 | `text-embedding-v3`、`gte-rerank-v2` | 检索的语义召回与精排模型 |
+| `VISION_EXTRACT_ENABLED`、`RAG_VECTOR_ENABLED`、`RAG_RERANK_ENABLED` | 否 | 空（启用） | 设为 `false` 可单独关闭某一层，便于对比实验 |
 | `ADMIN_TOKEN` | 否 | 空 | 政策库写接口口令；不配置则写接口一律 403 |
 | `PORT` | 否 | `3000` | 服务监听端口 |
 
@@ -365,12 +461,21 @@ deploy/                    Docker Compose + Caddy 生产部署
 | `npm run build`、`npm run start` | 生产构建与启动 |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | TypeScript 类型检查 |
-| `npm test` | Vitest 单元测试，25 项 |
+| `npm test` | Vitest 单元测试，49 项 |
 | `npm run test:e2e` | Playwright 端到端，10 条，桌面与移动各跑一遍 |
 | `npm run test:performance` | 本地并发性能采样，输出到 `test-results/` |
+| `npm run eval:rag` | 检索评测（10 组边界用例），结果打印到控制台 |
+| `npm run eval:vision` | 视觉字段抽取评测（12 张样张 + 标注），低于 90% 以非 0 退出 |
+| `npm run fixtures:material` | 重新生成材料评测样张与 `ground-truth.json` |
+| `npm run policies:fetch -- --limit=20` | 按省份×事项抓取官方政策摘要入库（`--dry` 只预览） |
+| `npm run policies:embed` | 政策向量化（增量补，`--force` 全量重算） |
+| `npm run mcp` | 以 stdio 启动政策知识 MCP Server |
 
-单元测试覆盖任务状态流转、会话隔离、接口错误码、政策过滤（地区、时间、跨事项）、文档解析、地图关键词、脱敏与审计字段最小化。
+单元测试覆盖任务状态流转、会话隔离、接口错误码、政策过滤（地区、时间、跨事项）、核验判定（一致/冲突/无法核验、官方域名白名单、抓不到页面不冒充）、Skill 注册表与草稿回流、文档解析、地图关键词、脱敏与审计字段最小化。
 端到端覆盖首页到指南的完整流程、材料解析、澄清问答、兜底话术、无障碍与越权访问。
+
+视觉抽取另有一套**字段级评测**：12 张不同版式样张（`tests/fixtures/materials/`，含标注），逐字段比对材料类型、年度、金额、经办单位、印章、证件尾号，当前 68/68 = **100%**。样张为合成渲染（真实证件涉及隐私，不便收集），真实票据仍建议在试点中抽样复核。
+
 CI（`.github/workflows/ci.yml`）在 push 与 PR 时依次执行 lint、单元测试、构建、类型检查和 e2e。
 
 ---
@@ -378,7 +483,7 @@ CI（`.github/workflows/ci.yml`）在 push 与 PR 时依次执行 lint、单元�
 ## 部署
 
 - 本地运行：见 [快速开始](#快速开始)。
-- Docker + Caddy（自动 HTTPS）：见 [docs/deployment.md](docs/deployment.md)。
+- Docker + Caddy（自动 HTTPS）：`deploy/` 下已提供 `Dockerfile`、`docker-compose.prod.yml` 与 `Caddyfile`，按注释填入域名即可。
 - 在线演示：<https://wbapp-551hbcyvpjrcfwqseim6oe.app.workbuddy.host/?sharecode=6HHKLUBS53>
 
 ```bash
@@ -393,11 +498,15 @@ docker compose -f deploy/docker-compose.prod.yml up -d --build
 
 ## 已知边界
 
-1. 政策库为 63 条公开摘要，覆盖全国口径与部分省市；未收录地区会退回全国条目，并提示核对地方标准。
+1. 政策库为 185 条公开摘要（63 条内置种子 + 从官方渠道抓取的 122 条），覆盖 31 个省级地区与全国口径；未收录的市县仍会退回省级/全国条目，并提示核对地方标准。
 2. OCR 只处理前 3 页，扫描件清晰度影响识别率；核对报告仅用于自查，不替代官方审核。
 3. 地图给出的是“当前城市 + 地点类型”的搜索结果，具体窗口地址以官方公布为准。
 4. 系统不代替任何政府窗口，不提交正式申请；“确认”只代表知情。
 5. 单实例部署，不支持横向扩展。
+6. 联网核验只抓 `*.gov.cn` 等白名单域名的正文，抓不到就是“未核验”；核验一致也不等于官方确认，冲突时以官网原文和窗口答复为准。
+7. 自动核验只在“本地库未收录该地区”且有模型时触发，最多 6 秒；未收录地区的官方页面可能仍抓不全，此时结论按未核验处理。
+8. 视觉字段抽取只处理 4MB 以内的图片，且字段会做掩码；识别结果用于自查，不作为办理依据。
+9. 政策自动抓取受政府站点反爬与页面结构影响，覆盖率不稳定；批量扩容建议配置付费检索通道或直接导入政策原文。
 
 ---
 
@@ -415,18 +524,13 @@ docker compose -f deploy/docker-compose.prod.yml up -d --build
 
 ---
 
-## 文档
+## 接口与脚本说明
 
-按阅读顺序排列。
+本仓库不附带额外文档，全部说明集中在本 README 与代码注释：
 
-| 文档 | 适合谁 | 内容 |
-|---|---|---|
-| [作品介绍](docs/introduction.md) | 评委、初次了解作品的人 | 使用方式、亮点、AI 测试落地、关键技术、界面截图、原创性说明 |
-| [技术文档（PDF）](docs/technical-report.pdf) | 技术评审、答辩 | 需求、架构、AI 方案、实现、测试、创新点（≤ 30 页） |
-| [接口说明](docs/api.md) | 开发者、二次开发 | 8 个 Route Handler 的入参、出参与错误码 |
-| [评测报告](docs/evaluation.md) | 评测、答辩 | 检索用例、通过率、单元与端到端覆盖、性能采样 |
-| [部署指南](docs/deployment.md) | 部署者、运维 | 本地、Docker、Caddy、公网托管取舍、排障 |
-| [环境与依赖](docs/environment.md) | 部署者、排错 | 环境变量、依赖清单、最小配置、常见问题 |
+- **接口**：`app/api/**/route.ts`，入参用 Zod 定义在 `lib/api/schemas.ts`，错误码为稳定的英文常量（如 `TASK_NOT_FOUND`、`POLICY_READONLY`）。共 10 个 Route Handler。
+- **脚本**：`scripts/` 下每个脚本头部都有用途与参数说明（`--limit`、`--dry`、`--force`）。
+- **数据结构**：任务与政策表结构见 `lib/store.ts` 的 `migrate()`，字段含义由列名直接表达。
 
 ---
 
