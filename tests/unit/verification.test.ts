@@ -136,7 +136,7 @@ describe("Skill 注册表", () => {
   it("policy_search 返回条目 id 与覆盖率，便于模型改写检索词再查", async () => {
     const result = await executeSkill(
       "policy_search",
-      { query: "医保 参保 缴费 标准", limit: 3, region: "甘肃省兰州市" },
+      { query: "医保 参保 缴费 标准", limit: 3, region: "测试地区" },
       context(),
     );
 
@@ -145,7 +145,7 @@ describe("Skill 注册表", () => {
     const data = result.data as { hits: Array<{ policyId: string }>; coverage: { covered: boolean } };
     expect(data.hits.length).toBeGreaterThan(0);
     expect(data.hits[0].policyId).toMatch(/^[a-z0-9-]+$/i);
-    // 兰州未单独收录，覆盖率应如实反映，而不是假装有地方条目
+    // 无人收录的占位地区：覆盖率应如实报告未覆盖，而不是假装有地方条目
     expect(data.coverage.covered).toBe(false);
     expect(result.meta.citeIds.length).toBe(data.hits.length);
   });
@@ -198,7 +198,7 @@ describe("Skill 注册表", () => {
 describe("policyCoverage", () => {
   it("已收录省份判为覆盖，未收录地区如实报告未覆盖", () => {
     expect(policyCoverage("medical_insurance", "河南省").covered).toBe(true);
-    expect(policyCoverage("medical_insurance", "甘肃省兰州市").covered).toBe(false);
+    expect(policyCoverage("medical_insurance", "测试地区").covered).toBe(false);
   });
 });
 

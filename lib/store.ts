@@ -4,6 +4,7 @@ import path from "node:path";
 import type { PolicyEvidence, VerificationVerdict } from "@/lib/rag/types";
 import type { Guidance } from "@/lib/ai/guidance";
 import { seedPolicies } from "@/lib/policies/seed";
+import { fetchedPolicies } from "@/lib/policies/seed-fetched";
 
 export type VerificationRow = {
   taskId: string;
@@ -169,7 +170,7 @@ function migrate(db: DatabaseSync) {
   `);
   db.exec("BEGIN");
   try {
-    for (const policy of seedPolicies) {
+    for (const policy of [...seedPolicies, ...fetchedPolicies]) {
       insert.run(
         policy.policyId,
         policy.title,
