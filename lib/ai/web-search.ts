@@ -42,9 +42,17 @@ function safeUrl(value: unknown): string {
 
 const NOISE_HOSTS = /(^|\.)(baike\.baidu\.com|hanyu\.baidu\.com|zdic\.net|dict\.|wikipedia\.org)$/i;
 
-function normalize(items: WebResult[], provider: string): WebSearchOutcome {
+function normalize(items: WebResult[], provider: string, query = ""): WebSearchOutcome {
+  // 免 Key 通道经常混进门户页、推荐位；标题/摘要一个关键词都不沾的直接丢掉，
+  // 否则核验会抓一堆无关页面，最后只能判“未核验”，白花 6 秒预算。
+  const tokens = query.split(/[\s,，、；;]+/).filter((token) => token.length >= 2).slice(0, 8);
   const results = items
     .filter((item) => item.title && item.url)
+    .filter((item) => {
+      if (!tokens.length) return true;
+      const haystack = `${item.title}${item.snippet}`;
+      return tokens.some((token) => haystack.includes(token));
+    })
     .filter((item) => {
       try {
         return !NOISE_HOSTS.test(new URL(item.url).hostname);
@@ -86,7 +94,7 @@ async function searchTavily(query: string, apiKey: string): Promise<WebSearchOut
     title: trimText(row.title, 120),
     url: safeUrl(row.url),
     snippet: trimText(row.content, 240),
-  })), "Tavily");
+  })), "Tavily", query);
 }
 
 async function searchBocha(query: string, apiKey: string): Promise<WebSearchOutcome> {
@@ -102,7 +110,7 @@ async function searchBocha(query: string, apiKey: string): Promise<WebSearchOutc
     title: trimText(row.name, 120),
     url: safeUrl(row.url),
     snippet: trimText(row.summary ?? row.snippet, 240),
-  })), "博查");
+  })), "博查", query);
 }
 
 async function searchSerper(query: string, apiKey: string): Promise<WebSearchOutcome> {
@@ -117,7 +125,7 @@ async function searchSerper(query: string, apiKey: string): Promise<WebSearchOut
     title: trimText(row.title, 120),
     url: safeUrl(row.link),
     snippet: trimText(row.snippet, 240),
-  })), "Serper");
+  })), "Serper", query);
 }
 
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
@@ -183,7 +191,7 @@ async function searchBing(query: string): Promise<WebSearchOutcome> {
       if (url && title) items.push({ title, url, snippet });
       if (items.length >= 4) break;
     }
-    return normalize(items, "必应网页检索");
+    return normalize(items, "必应网页检索", query);
   } catch {
     return EMPTY;
   } finally {
@@ -244,7 +252,7 @@ async function searchSogou(query: string): Promise<WebSearchOutcome> {
     const resolved = await Promise.all(items.map(async (item, index) => (
       index < 3 ? { ...item, url: (await resolveSogouLink(item.url)) || item.url } : item
     )));
-    return normalize(resolved, "搜狗网页检索");
+    return normalize(resolved, "搜狗网页检索", query);
   } catch {
     return EMPTY;
   } finally {
@@ -274,11 +282,37 @@ export async function searchWeb(rawQuery: string): Promise<WebSearchOutcome> {
     const bocha = process.env.BOCHA_API_KEY?.trim();
     const serper = process.env.SERPER_API_KEY?.trim();
 
-    if (forced === "tavily" && tavily) return await searchTavily(query, tavily);
-    if (forced === "bocha" && bocha) return await searchBocha(query, bocha);
-    if (forced === "serper" && serper) return await searchSerper(query, serper);
-    if (forced === "bing") return await searchBing(query);
-    if (forced === "sogou") return await searchSogou(query);
+    // 指定通道失败（欠费、额度耗尽、被限流）时不能直接判死：退到免 Key 的必应再试一次，
+    // 否则一个 Key 的余额问题会让整条联网核验能力失效。
+    if (forced && ["tavily", "bocha", "serper", "bing", "sogou"].includes(forced)) {
+      const outcome = forced === "tavily" && tavily
+        ? await searchTavily(query, tavily)
+        : forced === "bocha" && bocha
+          ? await searchBocha(query, bocha)
+          : forced === "serper" && serper
+            ? await searchSerper(query, serper)
+            : forced === "bing"
+              ? await searchBing(query)
+              : forced === "sogou"
+                ? await searchSogou(query)
+                : EMPTY;
+      if (outcome.used) {
+        cache.set(query, { at: Date.now(), value: outcome });
+        return outcome;
+      }
+      if (forced !== "bing") {
+        const fallback = await searchBing(query);
+        if (fallback.used) {
+          const degraded: WebSearchOutcome = {
+            ...fallback,
+            note: `指定的${forced}通道本次不可用，已改用必应检索；${fallback.note ?? ""}`,
+          };
+          cache.set(query, { at: Date.now(), value: degraded });
+          return degraded;
+        }
+      }
+      return outcome;
+    }
 
     const outcome = tavily
       ? await searchTavily(query, tavily)
