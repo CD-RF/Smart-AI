@@ -21,11 +21,6 @@ Smart AI（明白办）的全部文档与代码同仓维护。按下面的顺序
 |---|---|
 | 生产部署速查（Docker Compose + Caddy） | [../deploy/README.md](../deploy/README.md) |
 | 检索评测原始用例 | [../tests/evaluation/cases.json](../tests/evaluation/cases.json) |
-| 技术文档网页版（PDF 由它打印生成） | `technical-report.html` |
+| 技术文档网页版 | `technical-report.html` |
 | 界面截图（9 张，取自实际运行界面） | `images/` |
 
-## 维护约定
-
-- 文档里的命令、版本号、接口路径必须能在仓库当前代码上复现，改动代码时同步改文档。
-- 不写无法验证的数字。拿不到的数据标“待补”，不按行业惯例填。
-- 一个概念只用一个名字：项目叫“Smart AI（明白办）”，流程环节固定为“识别事项、点选澄清、证据检索、材料核对、人工确认”。

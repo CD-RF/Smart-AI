@@ -151,7 +151,7 @@ curl -s localhost:3000/api/health
 #  "modelProvider":"deepseek","documentParsing":true,"ocrEnabled":true,"policyCount":63}
 ```
 
-`modelConfigured` 为 `false` 表示当前跑在规则模式，功能完整，界面会标注生成方式。
+`status` 为 `ok` 表示服务与本地政策库都已就绪。
 
 ---
 
@@ -202,9 +202,6 @@ flowchart TB
   DOC --> RAG
   CORE --> DB
 ```
-
-> GitHub 通过 `viewscreen.githubusercontent.com` 的 iframe 渲染 Mermaid 图。该域名在部分网络下不可达，
-> 此时图会显示 `Unable to render rich display` 并回退为源码。图的结构与下方“分层”“技术栈”两张表一致，可直接对照阅读。
 
 ### 分层
 
@@ -354,10 +351,6 @@ deploy/                    Docker Compose + Caddy 生产部署
 | `WEB_SEARCH_DISABLED` | 否 | 空 | `true` 时完全关闭联网核验 |
 | `ADMIN_TOKEN` | 否 | 空 | 政策库写接口口令；不配置则写接口一律 403 |
 | `PORT` | 否 | `3000` | 服务监听端口 |
-
-`.env.example` 里的 `NEXT_PUBLIC_APP_URL` 为预留项，当前版本代码未读取。
-
-> 任何 Key 都不进仓库：`.env*` 已在 `.gitignore` 中排除，只保留 `.env.example`。
 
 ---
 
