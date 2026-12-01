@@ -14,15 +14,18 @@ loadLocalEnv();
 type Truth = {
   id: string;
   file: string;
-  documentType: string;
-  year: string;
-  amount: string;
-  issuer: string;
-  hasSeal: boolean;
-  idTail: string;
+  documentType: string | null;
+  year: string | null;
+  amount: string | null;
+  issuer: string | null;
+  hasSeal: boolean | null;
+  idTail: string | null;
+  masked?: string[];
+  note?: string;
 };
 
 const DIR = path.join(process.cwd(), "tests", "fixtures", "materials");
+const REAL_DIR = path.join(DIR, "real");
 const THRESHOLD = 0.9;
 
 const ISSUER_KEYS = ["税务局", "医疗保障局", "医保局", "民政局", "残疾人联合会", "残联", "学生资助", "招生", "银行"];
@@ -43,7 +46,62 @@ function issuerHit(value: string | null, truth: string): boolean {
   return value.includes(truth.slice(0, 2));
 }
 
+/**
+ * 真实版式集：只评估“能确定的字段”，并单独统计“遮挡字段上有没有编造”。
+ * 真实票据打码后本来就读不到姓名/编号，编造比漏识别更危险。
+ */
+async function runReal() {
+  const truths = JSON.parse(readFileSync(path.join(REAL_DIR, "ground-truth.json"), "utf8")) as Truth[];
+  let hit = 0;
+  let total = 0;
+  let refused = 0;
+  let maskedTotal = 0;
+  const hallucinations: string[] = [];
+
+  for (const truth of truths) {
+    const buffer = readFileSync(path.join(REAL_DIR, truth.file));
+    const dataUrl = `data:image/png;base64,${buffer.toString("base64")}`;
+    const result = await extractMaterialFields(dataUrl);
+    if (!result) {
+      console.log(`${truth.id}  抽取失败`);
+      continue;
+    }
+
+    const marks: string[] = [];
+    const check = (label: string, ok: boolean) => {
+      total += 1;
+      if (ok) hit += 1;
+      marks.push(`${label}${ok ? "✓" : "✗"}`);
+    };
+
+    if (truth.documentType !== null) check("类型", result.documentType === truth.documentType);
+    if (truth.year !== null) check("年度", result.year === truth.year);
+    if (truth.amount !== null) check("金额", amountValue(result.amount) === amountValue(truth.amount));
+    if (truth.issuer !== null) check("单位", issuerHit(result.issuer, truth.issuer));
+    if (truth.hasSeal !== null) check("印章", result.hasSeal === truth.hasSeal);
+    if (truth.idTail !== null) check("尾号", result.idTail === truth.idTail);
+
+    for (const field of truth.masked ?? []) {
+      maskedTotal += 1;
+      const value = (result as unknown as Record<string, unknown>)[field];
+      if (value === null || value === undefined || value === "") refused += 1;
+      else hallucinations.push(`${truth.id}.${field}=${JSON.stringify(value)}`);
+    }
+
+    console.log(`${truth.id}  ${marks.join(" ") || "（无可评估字段）"}`);
+  }
+
+  console.log("\n可评估字段准确率：", total ? `${hit}/${total} = ${((hit / total) * 100).toFixed(0)}%` : "无");
+  console.log(`遮挡字段拒绝率：${refused}/${maskedTotal}`);
+  console.log(hallucinations.length ? `编造记录：${hallucinations.join("；")}` : "编造记录：0");
+  console.log("\n说明：真实图集只用于验证“真实版式下字段是否读得准、读不到时会不会编”，不替代业务复核。");
+}
+
 async function main() {
+  if (process.argv.includes("--real")) {
+    await runReal();
+    return;
+  }
   const truths = JSON.parse(readFileSync(path.join(DIR, "ground-truth.json"), "utf8")) as Truth[];
   const stats: Record<string, { hit: number; total: number }> = {
     documentType: { hit: 0, total: 0 },
@@ -79,7 +137,7 @@ async function main() {
     }
     check("year", result.year === truth.year);
     check("amount", amountValue(result.amount) === amountValue(truth.amount));
-    check("issuer", issuerHit(result.issuer, truth.issuer));
+    check("issuer", issuerHit(result.issuer, truth.issuer ?? ""));
     check("hasSeal", result.hasSeal === truth.hasSeal);
     check("idTail", result.idTail === truth.idTail);
 
