@@ -34,9 +34,6 @@
 | `WEB_SEARCH_PROVIDER` | 否 | 自动 | 强制通道：`tavily` / `bocha` / `serper` / `sogou` / `bing` |
 | `WEB_SEARCH_DISABLED` | 否 | 空 | `true` 时完全关闭联网核验 |
 | `ADMIN_TOKEN` | 否 | 空 | 政策库写接口口令；**不配置则写接口一律 403** |
-| `NEXT_PUBLIC_APP_URL` | 否 | `http://localhost:3000` | 对外访问地址（打印页、分享链接） |
-
-> `NEXT_PUBLIC_*` 会被打包进前端，只能放公开信息，禁止放 Key。
 
 ### 三种典型配置
 

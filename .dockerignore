@@ -16,3 +16,5 @@ playwright-report
 *.log
 *.tsbuildinfo
 deploy/smartai-src.zip
+docs
+tests

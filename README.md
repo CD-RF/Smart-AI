@@ -375,7 +375,7 @@ CI（`.github/workflows/ci.yml`）在 push 与 PR 时依次执行 lint、单元�
 ## 部署
 
 - 本地运行：见 [快速开始](#快速开始)。
-- Docker + Caddy（自动 HTTPS）：见 [docs/deployment.md](docs/deployment.md) 与 [deploy/README.md](deploy/README.md)。
+- Docker + Caddy（自动 HTTPS）：见 [docs/deployment.md](docs/deployment.md)。
 - 在线演示：<https://wbapp-551hbcyvpjrcfwqseim6oe.app.workbuddy.host/?sharecode=6HHKLUBS53>
 
 ```bash
@@ -414,15 +414,16 @@ docker compose -f deploy/docker-compose.prod.yml up -d --build
 
 ## 文档
 
-| 文档 | 内容 |
-|---|---|
-| [作品介绍](docs/introduction.md) | 项目详情与使用方式、亮点、AI 测试落地、关键技术、界面截图、原创性说明 |
-| [技术文档（PDF）](docs/technical-report.pdf) | 需求、架构、AI 方案、实现、测试、创新点（≤ 30 页） |
-| [接口说明](docs/api.md) | 8 个 Route Handler 的入参、出参与错误码 |
-| [环境与依赖](docs/environment.md) | 环境变量、依赖清单、最小配置、常见问题 |
-| [部署指南](docs/deployment.md) | 本地、Docker、Caddy、公网托管取舍 |
-| [评测报告](docs/evaluation.md) | 检索用例、通过率、单元与端到端覆盖、性能采样 |
-| [文档索引](docs/README.md) | 全部文档与阅读顺序 |
+按阅读顺序排列。
+
+| 文档 | 适合谁 | 内容 |
+|---|---|---|
+| [作品介绍](docs/introduction.md) | 评委、初次了解作品的人 | 使用方式、亮点、AI 测试落地、关键技术、界面截图、原创性说明 |
+| [技术文档（PDF）](docs/technical-report.pdf) | 技术评审、答辩 | 需求、架构、AI 方案、实现、测试、创新点（≤ 30 页） |
+| [接口说明](docs/api.md) | 开发者、二次开发 | 8 个 Route Handler 的入参、出参与错误码 |
+| [评测报告](docs/evaluation.md) | 评测、答辩 | 检索用例、通过率、单元与端到端覆盖、性能采样 |
+| [部署指南](docs/deployment.md) | 部署者、运维 | 本地、Docker、Caddy、公网托管取舍、排障 |
+| [环境与依赖](docs/environment.md) | 部署者、排错 | 环境变量、依赖清单、最小配置、常见问题 |
 
 ---
 
