@@ -173,13 +173,15 @@ curl -s localhost:3000/api/health
 ### 总体架构
 
 ```mermaid
-flowchart TB
+flowchart LR
   subgraph browser["浏览器"]
+    direction TB
     UI["页面 App Router"]
     A11Y["无障碍 / 语音"]
   end
 
   subgraph server["Next.js 服务端"]
+    direction TB
     API["Route Handlers"]
     CORE["任务 / 解答 / 材料报告"]
     AI["DeepSeek 解析"]
@@ -189,6 +191,7 @@ flowchart TB
   end
 
   subgraph ext["外部依赖"]
+    direction TB
     LLM[("DeepSeek 或兼容端点")]
     DB[("SQLite 政策库 / 任务")]
     SEARCH[("Tavily / 博查 / Serper / 搜狗")]
