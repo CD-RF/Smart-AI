@@ -156,7 +156,7 @@ npm run start                  # 需要一个可写目录存放 SQLite 文件
 ```bash
 curl -s localhost:3000/api/health
 # {"status":"ok","mode":"standalone","storage":"sqlite","modelConfigured":false,
-#  "modelProvider":"deepseek","documentParsing":true,"ocrEnabled":true,"policyCount":185}
+#  "modelProvider":"deepseek","documentParsing":true,"ocrEnabled":true,"policyCount":264}
 ```
 
 `status` 为 `ok` 表示服务与本地政策库都已就绪。
@@ -235,7 +235,7 @@ flowchart LR
 | UI | React 19 + 手写 CSS | 不引 UI 库，才能在 175% 字号和高对比模式下完全掌控布局 |
 | 存储 | SQLite（`node:sqlite`） | 零运维、单文件、可随容器挂载；任务与政策量级用不上独立数据库 |
 | 模型 | DeepSeek Chat（OpenAI 兼容） | 中文与 JSON 输出稳定、成本低，可换成 Ollama 或 vLLM |
-| 检索 | 自建混合检索 | 政策库 185 条，先用地区/事项/有效期硬过滤，再做关键词与语义召回；语义与重排是加分项，失败自动退回关键词 |
+| 检索 | 自建混合检索 | 政策库 264 条，先用地区/事项/有效期硬过滤，再做关键词与语义召回；语义与重排是加分项，失败自动退回关键词 |
 | 文档 | `pdf-parse`、`mammoth`、`tesseract.js` | 纯本地解析，材料不出服务器 |
 | 测试 | Vitest + Playwright | 单测快；e2e 跑真实交互，顺带验证无障碍属性 |
 
@@ -413,7 +413,7 @@ lib/
   rag/                     混合检索、覆盖率、向量索引
   documents/               解析、OCR、视觉字段抽取、材料报告
   geo/                     地图搜索链接
-  policies/                185 条政策（内置 63 条种子 + 官方渠道抓取 122 条）
+  policies/                264 条政策（内置 63 条种子 + 官方渠道抓取 201 条）
   security/                会话、脱敏、审计、风险
   store.ts                 SQLite 访问
 mcp/                       政策知识 MCP Server（stdio）
@@ -508,7 +508,7 @@ docker compose -f deploy/docker-compose.prod.yml up -d --build
 
 ## 已知边界
 
-1. 政策库为 185 条公开摘要（63 条内置种子 + 从官方渠道抓取的 122 条），覆盖 31 个省级地区与全国口径；未收录的市县仍会退回省级/全国条目，并提示核对地方标准。
+1. 政策库为 264 条公开摘要（63 条内置种子 + 从官方渠道抓取的 201 条），覆盖 31 个省级地区与全国口径；未收录的市县仍会退回省级/全国条目，并提示核对地方标准。
 2. OCR 只处理前 3 页，扫描件清晰度影响识别率；核对报告仅用于自查，不替代官方审核。
 3. 地图给出的是“当前城市 + 地点类型”的搜索结果，具体窗口地址以官方公布为准。
 4. 系统不代替任何政府窗口，不提交正式申请；“确认”只代表知情。
