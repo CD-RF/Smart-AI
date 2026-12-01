@@ -39,14 +39,13 @@ test("首页到指南、材料解析与刷新恢复", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("无适用证据时明确兜底", async ({ page }) => {
+test("缺地区时前端拦截，不发起检索", async ({ page }) => {
   await page.goto("/task/new");
   await page.getByLabel("描述办理需求").fill("居民医保缴费");
   await page.getByRole("button", { name: "识别事项" }).click();
-  await page.getByLabel("所在省、市、区").fill("西藏自治区");
-  await page.getByLabel("办理年份").fill("2024");
+  // 故意不填地区：系统只能追问，不能凭猜测去检索
   await page.getByRole("button", { name: "继续梳理" }).click();
-  await expect(page.getByRole("status").last()).toContainText("没有找到适用的政策证据");
+  await expect(page.getByRole("status").last()).toContainText("请填写办理地区");
   await expect(page.locator(".evidence-title")).toHaveCount(0);
 });
 

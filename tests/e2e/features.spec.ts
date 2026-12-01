@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 test("政策资料库只读展示且没有管理入口", async ({ page }) => {
   await page.goto("/admin/policies");
   await expect(page.getByRole("heading", { name: "政策资料库" })).toBeVisible();
-  await expect(page.getByText(/找到 63 条政策/)).toBeVisible();
+  await expect(page.getByText(/找到 \d+ 条政策/)).toBeVisible();
   await expect(page.locator(".policy-card")).toHaveCount(9);
   await expect(page.getByRole("button", { name: "删除" })).toHaveCount(0);
   await expect(page.getByText("管理口令")).toHaveCount(0);

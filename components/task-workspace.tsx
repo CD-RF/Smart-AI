@@ -11,6 +11,14 @@ import { detectRegion, detectServiceType, detectYear } from "@/lib/documents/ext
 import { amapSearchUrl, mapKeyword } from "@/lib/geo/map";
 import { postJson } from "@/lib/http";
 
+type VerificationView = {
+  verdict: "consistent" | "conflicting" | "unverified";
+  confidence: number;
+  note: string;
+  checkedAt: string;
+  sources: Array<{ title: string; url: string; snippet: string; retrievedAt: string }>;
+};
+
 type Guidance = {
   understanding: string;
   questions: Array<{ question: string; why: string; examples: string[]; options?: string[] }>;
@@ -18,11 +26,19 @@ type Guidance = {
   materials: string[];
   riskNotes: string[];
   citations: string[];
+  claims?: Array<{ text: string; citeIds: string[] }>;
   replies?: Array<{ id: string; kind: "question" | "other"; question: string; answer: string; citations: string[]; createdAt: string }>;
   localCoverage?: boolean;
   answered?: boolean;
   generatedBy: "deepseek" | "rules";
-  web: { used: boolean; provider: string | null; results: Array<{ title: string; url: string; snippet: string }>; note: string | null };
+  web: {
+    used: boolean;
+    provider: string | null;
+    results: Array<{ title: string; url: string; snippet: string }>;
+    note: string | null;
+    verification?: { checked: number; consistent: number; conflicting: number; unverified: number; note: string } | null;
+  };
+  agentTrace?: { mode: string; rounds: number; toolCalls: number; skills: string[]; aborted: string | null };
   updatedAt: string;
 };
 
@@ -35,7 +51,7 @@ type Task = {
   riskLevel: string;
   missingFields: string[];
   knownFacts: string[];
-  evidence: Array<{ title: string; quote: string; sourceUrl: string; section?: string; applicabilityReason: string }>;
+  evidence: Array<{ policyId?: string; title: string; quote: string; sourceUrl: string; section?: string; applicabilityReason: string; verification?: VerificationView | null }>;
   plan: string[];
   userConfirmed?: boolean;
   region?: string;
@@ -44,6 +60,20 @@ type Task = {
   aiSummary?: string;
   guidance?: Guidance | null;
 };
+
+const VERDICT_LABEL: Record<VerificationView["verdict"], string> = {
+  consistent: "已核验",
+  conflicting: "官网不一致",
+  unverified: "未核验",
+};
+
+function verdictDetail(verification: VerificationView): string {
+  const site = verification.sources[0];
+  const when = verification.checkedAt.slice(0, 10);
+  if (verification.verdict === "consistent") return `${site ? `来源：${site.title || "官方原文"}` : "来源：官方原文"}，${when} 核验`;
+  if (verification.verdict === "conflicting") return "官网原文与本地条目不一致，以官网为准，办理前请人工确认";
+  return "未抓到可用官方页面，本次未完成核验";
+}
 
 type Props = {
   initialTask?: Task;
@@ -68,6 +98,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
   const [uploadOpen, setUploadOpen] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const [pending, setPending] = useState(false);
+  const [stage, setStage] = useState<string | null>(null);
   const [answerStep, setAnswerStep] = useState(0);
   const [draftAnswers, setDraftAnswers] = useState<Array<{ question: string; answer: string } | undefined>>([]);
   const [freeAnswer, setFreeAnswer] = useState("");
@@ -175,7 +206,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
       return;
     }
     void run(async () => {
-      const data = await postJson<{ task?: Task; message?: string }>("/api/chat", {
+      const data = await chatWithProgress<{ task?: Task; message?: string }>({
         taskId: active.id,
         region: region.trim() || undefined,
         year: year || undefined,
@@ -214,7 +245,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
     const active = task;
     if (!active?.guidance || !text.trim()) return;
     void run(async () => {
-      const data = await postJson<{ task?: Task; message?: string }>("/api/chat", {
+      const data = await chatWithProgress<{ task?: Task; message?: string }>({
         taskId: active.id,
         followUp: { kind: "question", text: text.trim() },
       }, 60000);
@@ -223,6 +254,70 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
       setFreeFor("none");
       setNotice(data.message ?? "已回复。");
     });
+  }
+
+  /** 手动核验：用户主动要求核对官网原文时才发起，避免默认拖慢办理流程。 */
+  function requestVerification() {
+    const active = task;
+    if (!active || pending) return;
+    void run(async () => {
+      const data = await chatWithProgress<{ task?: Task; message?: string }>({
+        taskId: active.id,
+        verify: true,
+      }, 60000);
+      if (data.task) setTask(data.task);
+      setNotice(data.message ?? "已完成联网核验。");
+    });
+  }
+
+  /**
+   * 带进度的对话请求：优先走 SSE，实时显示「检索政策 → 核验官网 → 生成步骤」。
+   * 流式不可用（旧浏览器、代理吞流、服务异常）时自动回退普通 JSON 接口，功能不降级。
+   */
+  async function chatWithProgress<T extends { task?: Task; message?: string }>(
+    body: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<T> {
+    try {
+      const response = await fetch("/api/chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok || !response.body) throw new Error("STREAM_UNAVAILABLE");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let final: T | null = null;
+      let failure: string | null = null;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() ?? "";
+        for (const frame of frames) {
+          const dataLine = frame.split("\n").find((line) => line.startsWith("data:"));
+          if (!dataLine) continue;
+          let event: { type?: string; label?: string; task?: Task; message?: string };
+          try {
+            event = JSON.parse(dataLine.slice(5).trim()) as typeof event;
+          } catch {
+            continue;
+          }
+          if (event.type === "stage" && event.label) setStage(event.label);
+          else if (event.type === "done") final = { task: event.task, message: event.message } as T;
+          else if (event.type === "error") failure = event.message ?? "生成失败，请重试。";
+        }
+      }
+      if (failure) throw new Error(failure);
+      if (!final) throw new Error("STREAM_EMPTY");
+      return final;
+    } catch {
+      return await postJson<T>("/api/chat", body, timeoutMs);
+    } finally {
+      setStage(null);
+    }
   }
 
   async function run(action: () => Promise<void>) {
@@ -256,7 +351,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
       && (data.serviceType !== "medical_insurance" || /^\d{4}$/.test(yearValue));
     if ((overrides?.auto ?? Boolean(regionValue)) && canAuto) {
       setNotice("已识别事项，正在检索政策并整理办理顺序…");
-      const result = await postJson<{ task?: Task; message?: string }>("/api/chat", {
+      const result = await chatWithProgress<{ task?: Task; message?: string }>({
         taskId: data.id,
         region: regionValue,
         year: yearValue || undefined,
@@ -282,7 +377,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
       setNotice("请填写办理地区和四位数年份后继续。");
       return;
     }
-    const data = await postJson<{ task?: Task; message?: string }>("/api/chat", {
+    const data = await chatWithProgress<{ task?: Task; message?: string }>({
       taskId: task.id,
       region: region.trim() || undefined,
       year: year || undefined,
@@ -420,7 +515,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
         {task && <div className="message-card user"><strong>您描述的情况</strong><p>{task.message}</p></div>}
         {!task && <div className="task-input-area"><textarea ref={messageRef} value={message} onChange={(event) => setMessage(event.target.value)} placeholder={placeholder ?? "例如：帮家人咨询医保缴费、学生资助或老年服务的办理。"} aria-label="描述办理需求" /><div className="input-actions"><button className="small-action" type="button" onClick={() => setUploadOpen(true)}><Paperclip size={16} />上传材料或图片</button><button className="small-action" type="button" onClick={startVoice}><Mic size={16} />{isListening ? "正在听" : "语音输入"}</button><button className="primary-button" type="button" disabled={pending} onClick={() => void run(createTask)}><Send size={16} />识别事项</button></div></div>}
         {task?.missingFields.length ? <div className="clarify-form">{task.serviceType === "unknown" ? <label className="clarify-wide">请描述具体办理事项<input value={clarification} onChange={(event) => setClarification(event.target.value)} placeholder="例如：居民医保缴费咨询" /></label> : <><label>所在省、市、区<input value={region} onChange={(event) => setRegion(event.target.value)} placeholder="例如：北京市朝阳区" /></label>{task.serviceType === "medical_insurance" && <label>办理年份<input value={year} onChange={(event) => setYear(event.target.value)} inputMode="numeric" /></label>}</>}<button className="primary-button" type="button" disabled={pending} onClick={() => void run(continueTask)}><Send size={16} />继续梳理</button></div> : task && <div className="task-actions"><button className="primary-button" type="button" disabled={pending} onClick={() => void run(continueTask)}><Send size={16} />重新检查任务</button><button className="small-action" type="button" disabled={pending} onClick={() => setUploadOpen(true)}><Paperclip size={16} />上传材料解析</button></div>}
-        {pending && <p role="status">正在处理，请稍候…</p>}
+        {pending && <p role="status" aria-live="polite" className="stage-status"><span className="stage-dots" aria-hidden="true"><i /><i /><i /></span>{stage ?? "正在处理，请稍候…"}</p>}
         {notice && <p className="notice" role="status">{notice}</p>}
 
         {materials.length > 0 && (
@@ -650,12 +745,32 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
                 {task.guidance.citations.length
                   ? <ul>{task.guidance.citations.map((title) => <li key={title}>{title}</li>)}</ul>
                   : <p>本次依据右侧证据面板中的检索结果整理。</p>}
+                {(task.guidance.claims ?? []).length > 0 && (
+                  <ul className="claim-list">
+                    {(task.guidance.claims ?? []).map((claim) => <li key={claim.text}>{claim.text}</li>)}
+                  </ul>
+                )}
               </div>
               <div>
                 <strong>联网核验</strong>
-                {task.guidance.web.used
-                  ? <ul>{task.guidance.web.results.map((item) => <li key={item.url}><a href={item.url} target="_blank" rel="noreferrer">{item.title}</a><span>{item.snippet}</span></li>)}</ul>
-                  : <p>{task.guidance.web.note ?? "本次未启用联网核验，仅依据本地知识库作答。"}</p>}
+                {task.guidance.web.verification ? (
+                  <>
+                    <p role="status">{task.guidance.web.verification.note}</p>
+                    <p className="verification-counts">
+                      一致 {task.guidance.web.verification.consistent} 条｜冲突 {task.guidance.web.verification.conflicting} 条｜无法核验 {task.guidance.web.verification.unverified} 条
+                    </p>
+                  </>
+                ) : (
+                  <p>{task.guidance.web.note ?? "本次未启用联网核验，仅依据本地知识库作答。"}</p>
+                )}
+                {task.guidance.web.used && (
+                  <ul>{task.guidance.web.results.map((item) => <li key={item.url}><a href={item.url} target="_blank" rel="noreferrer">{item.title}</a><span>{item.snippet}</span></li>)}</ul>
+                )}
+                {!task.guidance.web.used && (
+                  <button className="small-action" type="button" disabled={pending} onClick={requestVerification}>
+                    核验官网原文
+                  </button>
+                )}
               </div>
             </div>
             <p className="guidance-disclaimer">以上是办理指引，不是官方结论。金额、时限、资格以当地主管部门公布为准，正式办理仍需人工确认。</p>
@@ -667,7 +782,20 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
 
       <aside className="task-evidence">
         <div className="panel-heading"><div><span className="eyebrow">依据与材料</span><h2>证据面板</h2></div></div>
-        {task?.evidence.length ? task.evidence.map((item) => <article className="evidence-card" key={item.title}><div className="evidence-title"><CheckCircle2 size={16} />{item.title}</div><p>{item.quote}</p><small>{item.applicabilityReason}</small><a href={item.sourceUrl} target="_blank" rel="noreferrer">查看来源占位</a></article>) : <div className="empty-panel"><AlertTriangle size={19} /><p>补充地区和年份后，这里显示政策证据。没有证据时不会生成确定性结论。</p></div>}
+        {task?.evidence.length ? task.evidence.map((item) => (
+          <article className="evidence-card" key={item.policyId ?? item.title}>
+            <div className="evidence-title"><CheckCircle2 size={16} />{item.title}</div>
+            {item.verification && (
+              <p className={`verify-badge verify-${item.verification.verdict}`}>
+                <strong>{VERDICT_LABEL[item.verification.verdict]}</strong>
+                <span>{verdictDetail(item.verification)}</span>
+              </p>
+            )}
+            <p>{item.quote}</p>
+            <small>{item.applicabilityReason}</small>
+            <a href={item.sourceUrl} target="_blank" rel="noreferrer">查看来源占位</a>
+          </article>
+        )) : <div className="empty-panel"><AlertTriangle size={19} /><p>补充地区和年份后，这里显示政策证据。没有证据时不会生成确定性结论。</p></div>}
         {task?.plan.length ? <article className="plan-card"><strong>现在可以做什么</strong><ol>{task.plan.map((item) => <li key={item}>{item}</li>)}</ol><div className="plan-actions"><button className="small-action" type="button" onClick={() => speak(task.plan.join("。"))}>{speaking ? <Square size={15} /> : <Volume2 size={15} />}语音播放</button>{!preferences.voiceGuide && <Link href="/onboarding">开启语音引导</Link>}</div></article> : null}
         {task?.status === "WAITING_CONFIRMATION" && <article className="confirmation-card"><strong>人工确认提示</strong><p>这是办理指引，不是官方结论。正式办理前，请向当地主管部门核对；此确认不会提交申请。</p><label><input checked={acknowledged || Boolean(task.userConfirmed)} disabled={task.userConfirmed} onChange={(event) => setAcknowledged(event.target.checked)} type="checkbox" />已了解上述办理范围</label>{!acknowledged && !task.userConfirmed && <small className="confirm-hint">勾选后才能记录确认。</small>}<button className="small-action" disabled={pending || !acknowledged || Boolean(task.userConfirmed)} title={!acknowledged && !task.userConfirmed ? "请先勾选“已了解上述办理范围”" : undefined} onClick={() => void run(confirmDemoBoundary)} type="button">{task.userConfirmed ? "已记录确认" : "确认并记录"}</button>{task.userConfirmed && <Link href={`/result/${task.id}`}>查看办理指南</Link>}</article>}
       </aside>
