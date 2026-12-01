@@ -15,6 +15,12 @@ export type MaterialReportData = {
   findings: string[];
   warnings: string[];
   nextSteps: string[];
+  fieldChecks?: Array<{ label: string; value: string; ok: boolean | null; note?: string }>;
+  extracted?: {
+    documentType: string | null;
+    confidence: number;
+    model?: string;
+  } | null;
 };
 
 const STATUS_LABEL: Record<MaterialReportData["status"], string> = {
@@ -48,6 +54,27 @@ export function MaterialReportView({ report }: { report: MaterialReportData }) {
           </span>
         ))}
       </div>
+
+      {(report.fieldChecks?.length ?? 0) > 0 && (
+        <div className="material-section material-fields">
+          <strong>
+            识别到的材料字段
+            {report.extracted ? <span className="field-source">视觉模型 · 把握 {Math.round(report.extracted.confidence * 100)}%</span> : null}
+          </strong>
+          <dl>
+            {(report.fieldChecks ?? []).map((field) => (
+              <div key={field.label} className={field.ok === false ? "field-row field-warn" : "field-row"}>
+                <dt>{field.label}</dt>
+                <dd>
+                  {field.value}
+                  {field.ok === false && <span className="field-flag">需核对</span>}
+                  {field.note && <small>{field.note}</small>}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
 
       {report.findings.length > 0 && (
         <div className="material-section">

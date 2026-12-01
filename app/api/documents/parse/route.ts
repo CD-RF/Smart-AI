@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { DocumentParseError, parseDocument } from "@/lib/documents/parse";
 import { buildMaterialReport } from "@/lib/documents/report";
+import { extractMaterialFields } from "@/lib/documents/vision";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,8 +30,23 @@ export async function POST(request: Request) {
 
   try {
     const serviceType = String(form.get("serviceType") ?? "").trim();
+    const expectedYear = String(form.get("year") ?? "").trim();
     const document = await parseDocument(file);
-    return NextResponse.json({ ...document, report: buildMaterialReport(document, serviceType) });
+
+    // 图片类材料再走一次视觉抽取：OCR 给文字，视觉模型给字段，两者互补。
+    let extraction = null;
+    const mimeType = file.type || "";
+    const looksLikeImage = mimeType.startsWith("image/") || /\.(png|jpe?g|webp|bmp)$/i.test(file.name);
+    if (looksLikeImage && file.size <= 4 * 1024 * 1024) {
+      const buffer = Buffer.from(await file.arrayBuffer());
+      extraction = await extractMaterialFields(`data:${mimeType || "image/jpeg"};base64,${buffer.toString("base64")}`);
+    }
+
+    return NextResponse.json({
+      ...document,
+      extraction,
+      report: buildMaterialReport(document, serviceType, { extraction, expectedYear }),
+    });
   } catch (error) {
     if (error instanceof DocumentParseError) {
       return NextResponse.json({ error: error.code, message: error.message }, { status: error.status });

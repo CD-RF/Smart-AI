@@ -1,8 +1,17 @@
 import type { ParsedDocument } from "./parse";
+import type { MaterialExtraction } from "./vision";
 
 export type MaterialServiceType = "medical_insurance" | "student_aid" | "elderly_disability_service";
 
 export type MaterialCheck = { label: string; hit: boolean };
+
+export type MaterialFieldCheck = {
+  label: string;
+  value: string;
+  /** true = 与本次办理信息一致；false = 明确不一致；null = 无法判断。 */
+  ok: boolean | null;
+  note?: string;
+};
 
 export type MaterialReport = {
   status: "ready" | "partial" | "empty";
@@ -21,6 +30,10 @@ export type MaterialReport = {
   findings: string[];
   warnings: string[];
   nextSteps: string[];
+  /** 视觉模型识别出的字段；未启用或识别失败时为空。 */
+  extracted?: MaterialExtraction | null;
+  /** 字段级核对：把「有没有这张纸」升级为「这张纸上的年度/金额对不对」。 */
+  fieldChecks?: MaterialFieldCheck[];
 };
 
 const MODULE_LABEL: Record<string, string> = {
@@ -98,7 +111,11 @@ function compact(text: string): string {
   return text.replace(/\s+/g, "");
 }
 
-export function buildMaterialReport(document: ParsedDocument, serviceType?: string | null): MaterialReport {
+export function buildMaterialReport(
+  document: ParsedDocument,
+  serviceType?: string | null,
+  options: { extraction?: MaterialExtraction | null; expectedYear?: string } = {},
+): MaterialReport {
   const key = serviceType && CHECKS[serviceType] ? serviceType : "general";
   const moduleLabel = MODULE_LABEL[key] ?? "材料核对";
   const body = compact(document.text);
@@ -114,11 +131,14 @@ export function buildMaterialReport(document: ParsedDocument, serviceType?: stri
   const empty = readable < 10;
   const status: MaterialReport["status"] = empty ? "empty" : hitCount === 0 ? "partial" : "ready";
 
-  const headline = empty
+  const headlineBase = empty
     ? `没有从这份文件里读到可用文字，无法生成${moduleLabel}材料核对结论。`
     : hitCount === 0
       ? `已读取 ${document.textLength} 字，但没有识别到${moduleLabel}常见材料的名称，建议人工核对。`
       : `已读取 ${document.textLength} 字，识别到 ${hitCount}/${checks.length} 类${moduleLabel}关键信息。`;
+
+  const extraction = options.extraction ?? null;
+  const headline = extraction?.documentType ? `${headlineBase}视觉识别为「${extraction.documentType}」。` : headlineBase;
 
   const warnings: string[] = [];
   if (empty) {
@@ -136,6 +156,40 @@ export function buildMaterialReport(document: ParsedDocument, serviceType?: stri
   const missing = checks.filter((item) => !item.hit).map((item) => item.label);
   if (!empty && missing.length) {
     warnings.push(`未出现「${missing.slice(0, 3).join("」「")}」相关内容，可能材料不齐，也可能只是表述不同，请人工确认。`);
+  }
+
+  // 字段级核对：材料「有没有」之外，再判断「对不对」。
+  const fieldChecks: MaterialFieldCheck[] = [];
+  if (extraction) {
+    if (extraction.documentType) fieldChecks.push({ label: "材料类型", value: extraction.documentType, ok: null });
+    if (extraction.holderMasked) fieldChecks.push({ label: "姓名", value: extraction.holderMasked, ok: null, note: "已掩码" });
+    if (extraction.idTail) fieldChecks.push({ label: "证件尾号", value: `****${extraction.idTail}`, ok: null });
+    if (extraction.year) {
+      const expected = options.expectedYear?.trim();
+      const ok = expected ? extraction.year === expected : null;
+      fieldChecks.push({
+        label: "所属年度",
+        value: extraction.year,
+        ok,
+        note: ok === false ? `本次办理年度为 ${expected} 年` : undefined,
+      });
+    }
+    if (extraction.amount) fieldChecks.push({ label: "金额", value: extraction.amount, ok: null, note: "具体标准以当地公告为准" });
+    if (extraction.issuer) fieldChecks.push({ label: "签发/收费单位", value: extraction.issuer, ok: null });
+    if (extraction.hasSeal !== null) {
+      fieldChecks.push({
+        label: "印章",
+        value: extraction.hasSeal ? "有" : "未见",
+        ok: extraction.hasSeal,
+        note: extraction.hasSeal ? undefined : "电子回单/截图可能本身无章，以经办机构认可为准",
+      });
+    }
+
+    warnings.push(`关键字段由视觉模型识别（把握 ${Math.round(extraction.confidence * 100)}%），姓名与证件号已掩码，请对照原件核对。`);
+    const yearMismatch = fieldChecks.find((item) => item.label === "所属年度" && item.ok === false);
+    if (yearMismatch) {
+      warnings.unshift(`凭证年度为 ${yearMismatch.value}，与本次办理年度 ${options.expectedYear} 不一致，可能拿错年份。`);
+    }
   }
 
   const nextSteps = empty
@@ -167,5 +221,7 @@ export function buildMaterialReport(document: ParsedDocument, serviceType?: stri
     findings: extractFindings(document.text),
     warnings,
     nextSteps,
+    extracted: extraction,
+    fieldChecks,
   };
 }

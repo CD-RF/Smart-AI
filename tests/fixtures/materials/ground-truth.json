@@ -1,0 +1,122 @@
+[
+  {
+    "id": "med-01",
+    "file": "med-01.png",
+    "documentType": "缴费凭证",
+    "year": "2026",
+    "amount": "380元",
+    "issuer": "周口市川汇区税务局",
+    "hasSeal": true,
+    "idTail": "1234"
+  },
+  {
+    "id": "med-02",
+    "file": "med-02.png",
+    "documentType": "缴费凭证",
+    "year": "2025",
+    "amount": "350元",
+    "issuer": "郑州市金水区医疗保障局",
+    "hasSeal": true,
+    "idTail": "1126"
+  },
+  {
+    "id": "med-03",
+    "file": "med-03.png",
+    "documentType": "缴费凭证",
+    "year": "2026",
+    "amount": "400元",
+    "issuer": "成都市武侯区税务局",
+    "hasSeal": false,
+    "idTail": "2517"
+  },
+  {
+    "id": "med-04",
+    "file": "med-04.png",
+    "documentType": "参保登记表",
+    "year": "2026",
+    "amount": "380元",
+    "issuer": "青岛市市南区医保经办中心",
+    "hasSeal": true,
+    "idTail": "0028"
+  },
+  {
+    "id": "stu-01",
+    "file": "stu-01.png",
+    "documentType": "其他",
+    "year": "2026",
+    "amount": "12000元",
+    "issuer": "国家开发银行河南省分行",
+    "hasSeal": true,
+    "idTail": "4416"
+  },
+  {
+    "id": "stu-02",
+    "file": "stu-02.png",
+    "documentType": "其他",
+    "year": "2026",
+    "amount": "3300元",
+    "issuer": "深圳职业技术大学学生资助中心",
+    "hasSeal": true,
+    "idTail": "7742"
+  },
+  {
+    "id": "stu-03",
+    "file": "stu-03.png",
+    "documentType": "家庭经济困难认定表",
+    "year": "2026",
+    "amount": "2000元",
+    "issuer": "石家庄市第一中学",
+    "hasSeal": false,
+    "idTail": "6315"
+  },
+  {
+    "id": "eld-01",
+    "file": "eld-01.png",
+    "documentType": "残疾人证",
+    "year": "2026",
+    "amount": "180元",
+    "issuer": "福州市残疾人联合会",
+    "hasSeal": true,
+    "idTail": "4428"
+  },
+  {
+    "id": "eld-02",
+    "file": "eld-02.png",
+    "documentType": "其他",
+    "year": "2026",
+    "amount": "300元",
+    "issuer": "南京市玄武区民政局",
+    "hasSeal": true,
+    "idTail": "7213"
+  },
+  {
+    "id": "eld-03",
+    "file": "eld-03.png",
+    "documentType": "其他",
+    "year": "2025",
+    "amount": "220元",
+    "issuer": "武汉市武昌区民政局",
+    "hasSeal": false,
+    "idTail": "4523"
+  },
+  {
+    "id": "med-05",
+    "file": "med-05.png",
+    "documentType": "缴费凭证",
+    "year": "2027",
+    "amount": "420元",
+    "issuer": "西安市雁塔区税务局",
+    "hasSeal": false,
+    "idTail": "4419"
+  },
+  {
+    "id": "stu-04",
+    "file": "stu-04.png",
+    "documentType": "录取通知书",
+    "year": "2026",
+    "amount": "5800元",
+    "issuer": "浙江理工大学招生办公室",
+    "hasSeal": true,
+    "idTail": "3327"
+  }
+]
