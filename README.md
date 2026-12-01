@@ -130,7 +130,7 @@ https://wbapp-551hbcyvpjrcfwqseim6oe.app.workbuddy.host/?sharecode=6HHKLUBS53
 ### 三步跑起来
 
 ```bash
-git clone https://github.com/Git-985/Smart-AI.git
+git clone https://github.com/CD-RF/Smart-AI.git
 cd Smart-AI
 cp .env.example .env.local     # 留空也能运行，走规则引擎
 npm ci
@@ -529,7 +529,7 @@ docker compose -f deploy/docker-compose.prod.yml up -d --build
 | 所属院校 | 广州商学院 |
 | 参赛组别 | B 组 |
 | 团队人数 | 3 人 |
-| 代码仓库 | <https://github.com/Git-985/Smart-AI> |
+| 代码仓库 | <https://github.com/CD-RF/Smart-AI> |
 
 ---
 
