@@ -1,6 +1,6 @@
 import type { PolicyEvidence } from "@/lib/rag/types";
 import type { DeepSeekAnalysis } from "@/lib/ai/deepseek";
-import type { Guidance } from "@/lib/ai/guidance";
+import type { AgentTrace, Guidance } from "@/lib/ai/guidance";
 import { maskSensitiveText } from "@/lib/security/pii";
 import { randomUUID } from "node:crypto";
 import { deleteTask, findTask, purgeExpiredTasks, saveTask, type StoredTask } from "@/lib/store";
@@ -23,6 +23,7 @@ export type DemoTask = {
   analysisSource?: "deepseek" | "rules";
   aiSummary?: string;
   guidance?: Guidance | null;
+  agentTrace?: AgentTrace | null;
 };
 
 function toTask(row: StoredTask): DemoTask {
@@ -44,7 +45,17 @@ function toTask(row: StoredTask): DemoTask {
     analysisSource: row.analysisSource,
     aiSummary: row.aiSummary ?? undefined,
     guidance: row.guidance ?? null,
+    agentTrace: parseTrace(row.agentTrace),
   };
+}
+
+function parseTrace(value: string | null): AgentTrace | null {
+  if (!value) return null;
+  try {
+    return JSON.parse(value) as AgentTrace;
+  } catch {
+    return null;
+  }
 }
 
 export function inferServiceType(message: string): DemoTask["serviceType"] {
@@ -119,6 +130,7 @@ function toStored(task: DemoTask, owner: string | null): StoredTask {
     analysisSource: task.analysisSource ?? "rules",
     aiSummary: task.aiSummary ?? null,
     guidance: task.guidance ?? null,
+    agentTrace: task.agentTrace ? JSON.stringify(task.agentTrace) : null,
   };
 }
 

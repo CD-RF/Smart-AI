@@ -20,6 +20,8 @@ export const chatRequestSchema = z.object({
     kind: z.enum(["question", "other"]),
     text: z.string().trim().min(1).max(500),
   }).optional(),
+  /** 用户主动要求核验官网原文；不传则按覆盖率条件触发。 */
+  verify: z.boolean().optional(),
 });
 
 export const documentMetadataSchema = z.object({

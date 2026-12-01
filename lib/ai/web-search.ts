@@ -12,11 +12,21 @@ import { maskSensitiveText } from "@/lib/security/pii";
 
 export type WebResult = { title: string; url: string; snippet: string };
 
+/** 核验汇总：条数必须与 UI 话术一致，不能出现“查过但没说清”的模糊表述。 */
+export type VerificationSummary = {
+  checked: number;
+  consistent: number;
+  conflicting: number;
+  unverified: number;
+  note: string;
+};
+
 export type WebSearchOutcome = {
   used: boolean;
   provider: string | null;
   results: WebResult[];
   note: string | null;
+  verification?: VerificationSummary | null;
 };
 
 const EMPTY: WebSearchOutcome = { used: false, provider: null, results: [], note: "本次未启用联网核验。" };
