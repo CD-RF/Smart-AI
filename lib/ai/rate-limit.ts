@@ -83,7 +83,6 @@ export function checkSearchQuota(taskId?: string): QuotaDecision {
 
 /** 真正发出请求前调用：失败也算一次，避免“查询一直失败所以无限重试”。 */
 export function consumeSearchQuota(taskId?: string) {
-  const now = Date.now();
   const global = readCounter("global", SEARCH_LIMITS.globalWindowMs);
   writeCounter("global", global.hits + 1, global.start);
   if (taskId) {
