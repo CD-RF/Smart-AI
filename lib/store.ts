@@ -148,6 +148,11 @@ function migrate(db: DatabaseSync) {
       dim INTEGER NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS quota_counters (
+      key TEXT PRIMARY KEY,
+      hits INTEGER NOT NULL,
+      window_start INTEGER NOT NULL
+    );
   `);
 
   // 旧库升级：已有 .data/smart-ai.sqlite 里没有 guidance 列，按需补列，不动历史数据。

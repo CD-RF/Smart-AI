@@ -37,6 +37,8 @@ type Guidance = {
     results: Array<{ title: string; url: string; snippet: string }>;
     note: string | null;
     verification?: { checked: number; consistent: number; conflicting: number; unverified: number; note: string } | null;
+    /** 被检索频次限制或供应商额度挡住时，界面给出“等待重试”的提示而不是“系统异常”。 */
+    limited?: "task" | "global" | "cooldown";
   };
   agentTrace?: { mode: string; rounds: number; toolCalls: number; skills: string[]; aborted: string | null };
   updatedAt: string;
@@ -768,7 +770,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
                 )}
                 {!task.guidance.web.used && (
                   <button className="small-action" type="button" disabled={pending} onClick={requestVerification}>
-                    核验官网原文
+                    {task.guidance.web.limited ? "稍后重试核验" : "核验官网原文"}
                   </button>
                 )}
               </div>

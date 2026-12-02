@@ -232,14 +232,31 @@ export type VerifyOutcome = {
 const EMPTY_OUTCOME: WebSearchOutcome = { used: false, provider: null, results: [], note: "本次未启用联网核验。" };
 
 /** 检索自带 7 秒超时，这里再套一层总预算，避免核验把一个 6 秒的窗口拖成十几秒。 */
-function searchWithinBudget(query: string, deadline: number): Promise<WebSearchOutcome> {
+function searchWithinBudget(query: string, deadline: number, taskId?: string): Promise<WebSearchOutcome> {
   const budget = Math.min(4000, Math.max(800, deadline - Date.now()));
   return Promise.race([
-    searchWeb(query),
+    searchWeb(query, { taskId }),
     new Promise<WebSearchOutcome>((resolve) => {
       setTimeout(() => resolve({ used: false, provider: null, results: [], note: "联网检索超出本次预算。" }), budget);
     }),
   ]);
+}
+
+/**
+ * 官方结果排序：同样是 gov.cn，也要先抓“本省医保局”而不是某个无关委办局。
+ * 排序只影响抓取顺序，不改变“只认官方域名”的硬约束。
+ */
+function rankHits(items: WebResult[], region: string | undefined, claim: VerifyClaimInput): WebResult[] {
+  const regionKey = (region ?? "").replace(/[省市区县旗盟州]/g, "").slice(0, 4);
+  const terms = claimTerms(claim.text).slice(0, 6);
+  const score = (item: WebResult): number => {
+    let value = 0;
+    if (item.url.includes(".gov.cn")) value += 2;
+    if (regionKey && item.title.includes(regionKey)) value += 2;
+    value += Math.min(3, terms.filter((term) => item.title.includes(term)).length);
+    return value;
+  };
+  return [...items].sort((a, b) => score(b) - score(a));
 }
 
 /** 核验主流程：检索官方页 → 抓正文 → 抽段 → 比对 → 落库。总耗时受 totalTimeoutMs 硬约束。 */
@@ -257,15 +274,29 @@ export async function verifyClaims(claims: VerifyClaimInput[], options: VerifyOp
   const scoped = claims.slice(0, 2);
   const pages: FetchedPage[] = [];
   const searchHits: WebResult[] = [];
+  let limited: WebSearchOutcome | null = null;
 
-  for (const claim of scoped) {
+  for (const [index, claim] of scoped.entries()) {
     if (Date.now() > deadline) break;
     if (pages.length >= maxPages) break;
-    const query = [claim.title ?? claim.text.slice(0, 40), options.region ?? "", options.year ?? "", "官方 办理"].filter(Boolean).join(" ");
+    // 一条查询已经抓到可用官方页时不再追加检索：同一事项的第二个标题只会带来重复页面，
+    // 却要多花一次额度与 2 秒预算。
+    if (index > 0 && pages.length > 0) break;
+
+    const topic = (claim.title ?? claim.text).replace(/\s+/g, " ").slice(0, 30);
+    const query = [topic, options.region ?? "", options.year ?? ""].filter(Boolean).join(" ");
     trace.queries.push(query.slice(0, 80));
-    const searched = await searchWithinBudget(query, deadline);
+    const searched = await searchWithinBudget(query, deadline, options.taskId);
     trace.provider = searched.provider ?? trace.provider;
-    const official = searched.results.filter((item) => (officialOnly ? isOfficialUrl(item.url) : true));
+    if (searched.limited && !searched.used) {
+      limited = searched;
+      break;
+    }
+    const official = rankHits(
+      searched.results.filter((item) => (officialOnly ? isOfficialUrl(item.url) : true)),
+      options.region,
+      claim,
+    );
     searchHits.push(...official);
     for (const hit of official) {
       if (pages.length >= maxPages || Date.now() > deadline - 800) break;
@@ -345,6 +376,21 @@ export async function verifyClaims(claims: VerifyClaimInput[], options: VerifyOp
         createdAt: verification.checkedAt,
       });
     }
+  }
+
+  // 被频次限制或额度挡住时直接返回，不生成“已核验 0 条”这种既没用又容易被误读的结论。
+  if (limited && !pages.length) {
+    return {
+      results,
+      web: {
+        used: false,
+        provider: limited.provider,
+        results: [],
+        note: limited.note,
+        limited: limited.limited,
+      },
+      trace,
+    };
   }
 
   summary.note = pages.length

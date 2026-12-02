@@ -1,4 +1,12 @@
 import { maskSensitiveText } from "@/lib/security/pii";
+import {
+  checkSearchQuota,
+  consumeSearchQuota,
+  markSearchProviderExhausted,
+  quotaNoteFor,
+  SEARCH_QUOTA_NOTE,
+  type QuotaReason,
+} from "@/lib/ai/rate-limit";
 
 /**
  * 可选的联网检索（用于“辅以联网查询”的旁证）。
@@ -27,6 +35,10 @@ export type WebSearchOutcome = {
   results: WebResult[];
   note: string | null;
   verification?: VerificationSummary | null;
+  /** 被本限额或供应商额度拦住时的原因，前端据此给出“请等待重试”的文案。 */
+  limited?: QuotaReason;
+  /** 内部标记：通道本身失败（不可用），用于决定要不要换通道；空结果不算失败。 */
+  failed?: boolean;
 };
 
 const EMPTY: WebSearchOutcome = { used: false, provider: null, results: [], note: "本次未启用联网核验。" };
@@ -82,6 +94,21 @@ async function requestJson(url: string, init: RequestInit, timeoutMs = 7000): Pr
   }
 }
 
+/** 需要区分 403（额度/权限）与普通失败时用这个：状态码决定要不要进入冷却。 */
+async function requestDetailed(url: string, init: RequestInit, timeoutMs = 7000): Promise<{ status: number; body: unknown } | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal, cache: "no-store" });
+    const body = await response.json().catch(() => null);
+    return { status: response.status, body };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function searchTavily(query: string, apiKey: string): Promise<WebSearchOutcome> {
   const payload = await requestJson("https://api.tavily.com/search", {
     method: "POST",
@@ -98,12 +125,19 @@ async function searchTavily(query: string, apiKey: string): Promise<WebSearchOut
 }
 
 async function searchBocha(query: string, apiKey: string): Promise<WebSearchOutcome> {
-  const payload = await requestJson("https://api.bochaai.com/v1/web-search", {
+  const response = await requestDetailed("https://api.bochaai.com/v1/web-search", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ query, count: 5, summary: true }),
   });
-  const rows = (payload as { data?: { webPages?: { value?: Array<Record<string, unknown>> } } } | null)
+  if (!response) return { ...EMPTY, failed: true };
+  // 403 是额度/套餐问题，继续请求只会让用户白等，直接进入冷却并如实说明。
+  if (response.status === 403) {
+    markSearchProviderExhausted();
+    return { used: false, provider: "博查", results: [], note: SEARCH_QUOTA_NOTE, limited: "cooldown" };
+  }
+  if (response.status < 200 || response.status >= 300) return { ...EMPTY, failed: true };
+  const rows = (response.body as { data?: { webPages?: { value?: Array<Record<string, unknown>> } } } | null)
     ?.data?.webPages?.value;
   if (!Array.isArray(rows)) return EMPTY;
   return normalize(rows.map((row) => ({
@@ -268,13 +302,26 @@ export function webSearchConfigured(): boolean {
 const CACHE_TTL = 10 * 60 * 1000;
 const cache = new Map<string, { at: number; value: WebSearchOutcome }>();
 
-export async function searchWeb(rawQuery: string): Promise<WebSearchOutcome> {
+export async function searchWeb(rawQuery: string, options: { taskId?: string } = {}): Promise<WebSearchOutcome> {
   if (!webSearchConfigured()) return EMPTY;
   const query = maskSensitiveText(rawQuery).replace(/\s+/g, " ").trim().slice(0, 120);
   if (query.length < 4) return EMPTY;
 
   const cached = cache.get(query);
   if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
+
+  // 额度检查放在缓存之后：命中缓存的重复查询不消耗次数。
+  const decision = checkSearchQuota(options.taskId);
+  if (!decision.allowed) {
+    return {
+      used: false,
+      provider: null,
+      results: [],
+      note: quotaNoteFor(decision.reason),
+      limited: decision.reason,
+    };
+  }
+  consumeSearchQuota(options.taskId);
 
   try {
     const forced = process.env.WEB_SEARCH_PROVIDER?.trim().toLowerCase();
@@ -300,7 +347,8 @@ export async function searchWeb(rawQuery: string): Promise<WebSearchOutcome> {
         cache.set(query, { at: Date.now(), value: outcome });
         return outcome;
       }
-      if (forced !== "bing") {
+      // 只有通道本身失败才换通道；查询确实没结果时不再多打一次免 Key 接口。
+      if (outcome.failed && forced !== "bing") {
         const fallback = await searchBing(query);
         if (fallback.used) {
           const degraded: WebSearchOutcome = {
