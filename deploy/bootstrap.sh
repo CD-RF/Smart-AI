@@ -131,7 +131,28 @@ if [ -n "${TAVILY_API_KEY:-}" ]; then set_env TAVILY_API_KEY "$TAVILY_API_KEY"; 
 if [ -n "${SERPER_API_KEY:-}" ]; then set_env SERPER_API_KEY "$SERPER_API_KEY"; fi
 if [ -n "${WEB_SEARCH_PROVIDER:-}" ]; then set_env WEB_SEARCH_PROVIDER "$WEB_SEARCH_PROVIDER"; fi
 
-docker compose -f docker-compose.prod.yml up -d --build
+# 构建放到独立会话里跑：npm ci + next build 要好几分钟，这段时间里 SSH 一旦被重置，
+# 前台命令会收到 SIGHUP 被一起杀掉（表现为 “exit code: 146” 或 Connection reset）。
+# 用 setsid 脱离会话后，断线不影响构建，重连回来 tail 日志就能看到结果，不用从头再来。
+BUILD_LOG="$APP_ROOT/deploy/build.log"
+: > "$BUILD_LOG"
+setsid bash -c "cd '$APP_ROOT/deploy' && docker compose -f docker-compose.prod.yml up -d --build" \
+  >> "$BUILD_LOG" 2>&1 < /dev/null &
+BUILD_PID=$!
+echo "build started (pid $BUILD_PID); log: $BUILD_LOG"
+
+WAITED=0
+while kill -0 "$BUILD_PID" 2>/dev/null && [ "$WAITED" -lt 1200 ]; do
+  sleep 10
+  WAITED=$((WAITED + 10))
+done
+
+if kill -0 "$BUILD_PID" 2>/dev/null; then
+  echo "build still running after 20 min; tail $BUILD_LOG for progress"
+else
+  echo "--- last build output ---"
+  tail -n 25 "$BUILD_LOG"
+fi
 
 log "7/7 wait for the app health endpoint"
 HEALTHY=0

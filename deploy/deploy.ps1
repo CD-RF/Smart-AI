@@ -1,4 +1,4 @@
-# deploy.ps1
+﻿# deploy.ps1
 # Package the Smart AI project and deploy it to an Ubuntu server over SSH.
 #
 # Package only:
@@ -111,8 +111,15 @@ foreach ($cmd in 'ssh', 'scp') {
   }
 }
 
-$sshOpts = @('-p', "$SshPort", '-o', 'StrictHostKeyChecking=accept-new')
-$scpOpts = @('-P', "$SshPort", '-o', 'StrictHostKeyChecking=accept-new')
+# 保活参数：构建要跑好几分钟，期间终端没有输入输出，容易被网络中间设备判定为空闲连接而重置。
+# 开启应用层心跳后，连接会一直保持，不会再出现 client_loop: send disconnect: Connection reset。
+$keepAlive = @(
+  '-o', 'ServerAliveInterval=20',
+  '-o', 'ServerAliveCountMax=6',
+  '-o', 'TCPKeepAlive=yes'
+)
+$sshOpts = @('-p', "$SshPort", '-o', 'StrictHostKeyChecking=accept-new') + $keepAlive
+$scpOpts = @('-P', "$SshPort", '-o', 'StrictHostKeyChecking=accept-new') + $keepAlive
 if ($KeyPath) {
   if (-not (Test-Path $KeyPath)) { throw "Key not found: $KeyPath" }
   $sshOpts += @('-i', $KeyPath)
@@ -150,7 +157,19 @@ if ($Sudo -or $User -ne 'root') {
   $remote = "sudo env SMART_AI_ENV_FILE='${remoteBase}/smartai.env' DOMAIN='$Domain' bash ${remoteBase}/bootstrap.sh ${remoteBase}/smartai-src.zip"
 }
 & ssh @sshOpts "${User}@${Server}" $remote
-if ($LASTEXITCODE -ne 0) { throw 'remote bootstrap failed' }
+if ($LASTEXITCODE -ne 0) {
+  # 区分两种失败：真构建错了，还是 SSH 被掐断。
+  # 后者构建仍在服务器后台继续（bootstrap 用 setsid 脱离了会话），重连即可看结果。
+  Write-Host ''
+  Write-Host '==> remote bootstrap failed. 排查顺序：' -ForegroundColor Yellow
+  Write-Host '    1) 若上面出现 Connection reset / client_loop，说明是 SSH 断线（构建可能仍在后台继续）：'
+  Write-Host ('       ssh {0}@{1} "tail -f /opt/smartai/deploy/build.log"' -f $User, $Server)
+  Write-Host '    2) 若构建真的报错（npm / docker），同一个日志里能看全：'
+  Write-Host ('       ssh {0}@{1} "tail -40 /opt/smartai/deploy/build.log"' -f $User, $Server)
+  Write-Host '    3) 构建成功但容器没起来时，手动拉起：'
+  Write-Host ('       ssh {0}@{1} "cd /opt/smartai/deploy && docker compose -f docker-compose.prod.yml up -d"' -f $User, $Server)
+  throw 'remote bootstrap failed'
+}
 
 Write-Host ''
 Write-Host "==> Done. Open: https://$Domain"
