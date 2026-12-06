@@ -14,6 +14,11 @@
 #   powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1 -Server 1.2.3.4 -Domain demo.example.com `
 #     -AdminToken 'a-long-random-string' -DeepseekKey 'sk-xxxx'
 #
+# 完整密钥（大模型 + 百炼 + 联网核对通道），一次带全：
+#   powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1 -Server 1.2.3.4 -Domain demo.example.com `
+#     -AdminToken '...' -DeepseekKey 'sk-...' -DashscopeKey 'sk-...' -BochaKey 'sk-...'
+#   说明：只写本次传入的键；没传的键保留服务器 /opt/smartai/deploy/.env 里的原值。
+#
 # Cloud VMs that disallow root login (Oracle Cloud, AWS, GCP) use a normal user + sudo:
 #   powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1 -Server 152.70.x.x -User ubuntu -Sudo `
 #     -Domain 152.70.x.x.sslip.io -KeyPath C:\keys\ssh-key.key
@@ -28,6 +33,13 @@ param(
   [string]$Project = '',
   [string]$AdminToken = '',
   [string]$DeepseekKey = '',
+  # 百炼（DashScope）：图片字段抽取 / 检索重排 / 政策向量化
+  [string]$DashscopeKey = '',
+  # 联网核对通道：任填一个即可；都不填时用无需 Key 的搜狗检索
+  [string]$BochaKey = '',
+  [string]$TavilyKey = '',
+  [string]$SerperKey = '',
+  [string]$SearchProvider = '',
   [switch]$Sudo,
   [switch]$PackageOnly
 )
@@ -48,8 +60,13 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 
 $roboArgs = @(
   $project, $stage, '/E',
-  '/XD', 'node_modules', '.next', '.git', '.data', '.workbuddy', '.idea', 'playwright-report', 'test-results', 'deploy',
-  '/XF', '.env', '.env.*', '*.sqlite', '*.sqlite-shm', '*.sqlite-wal', '*.tsbuildinfo',
+  # 目录排除：依赖 / 构建产物 / 版本库 / 本地数据 / 平台标记 / 测试与 CI
+  # tests、.github 只在本机跑，服务器不需要，Dockerfile 的 .dockerignore 也不会把它们打进镜像。
+  '/XD', 'node_modules', '.next', '.git', '.data', '.workbuddy', '.idea', 'playwright-report', 'test-results', 'deploy', 'tests', '.github', 'docs', '.vscode',
+  # 文件排除：密钥 / 数据库 / 构建缓存 / 平台标记 / 临时文件 / 测试配置
+  # start.*（本机启动脚本）与根目录 docker-compose.yml（本地单机编排）在 Docker 服务器上没有用途，
+  # 留着反而容易被误执行；服务器统一用 deploy/docker-compose.prod.yml。
+  '/XF', '.env', '.env.*', '*.sqlite', '*.sqlite-shm', '*.sqlite-wal', '*.tsbuildinfo', '.wbapp_*.genie', 'tmp-*', '.tmp-*', 'playwright.config.ts', 'vitest.config.ts', '*.log', 'start.bat', 'start.ps1', 'start.sh', 'docker-compose.yml',
   '/NFL', '/NDL', '/NJH', '/NJS', '/NP'
 )
 robocopy @roboArgs | Out-Null
@@ -103,9 +120,16 @@ if ($KeyPath) {
 }
 
 $envFile = Join-Path $env:TEMP 'smartai.env'
+# 只把“本次明确传入”的值写进环境文件；没传的键不会被写，
+# 服务器上已有 .env 里的同名值由 bootstrap.sh 原样保留。
 $envLines = @("DOMAIN=$Domain")
 if ($AdminToken) { $envLines += "ADMIN_TOKEN=$AdminToken" }
 if ($DeepseekKey) { $envLines += "DEEPSEEK_API_KEY=$DeepseekKey" }
+if ($DashscopeKey) { $envLines += "DASHSCOPE_API_KEY=$DashscopeKey" }
+if ($BochaKey) { $envLines += "BOCHA_API_KEY=$BochaKey" }
+if ($TavilyKey) { $envLines += "TAVILY_API_KEY=$TavilyKey" }
+if ($SerperKey) { $envLines += "SERPER_API_KEY=$SerperKey" }
+if ($SearchProvider) { $envLines += "WEB_SEARCH_PROVIDER=$SearchProvider" }
 [IO.File]::WriteAllText(
   $envFile,
   (($envLines -join "`n") + "`n"),

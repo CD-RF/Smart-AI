@@ -9,7 +9,7 @@ export default function PolicyDraftsPage() {
   return (
     <main className="main">
       <div className="policy-browser">
-        <Link className="policy-back" href="/admin/policies">← 返回政策资料库</Link>
+        <Link className="policy-back" href="/policies">← 返回政策资料库</Link>
         <PolicyDrafts />
       </div>
     </main>

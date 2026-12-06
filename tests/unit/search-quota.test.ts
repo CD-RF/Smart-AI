@@ -37,7 +37,7 @@ describe("联网检索额度", () => {
     expect(decision.allowed).toBe(false);
     expect(decision.reason).toBe("task");
     expect(decision.retryAfterMs).toBeGreaterThan(0);
-    expect(SEARCH_LIMIT_NOTE).toContain("请等待一下重试");
+    expect(SEARCH_LIMIT_NOTE).toContain("稍等");
   });
 
   it("全局一分钟内超过 20 次后拒绝，即使换任务也拦", () => {
@@ -59,7 +59,7 @@ describe("联网检索额度", () => {
     expect(decision.allowed).toBe(false);
     expect(decision.reason).toBe("cooldown");
     expect(decision.retryAfterMs).toBeLessThanOrEqual(30_000);
-    expect(SEARCH_QUOTA_NOTE).toContain("请等待一下重试");
+    expect(SEARCH_QUOTA_NOTE).toContain("稍等");
   });
 
   it("未超限时放行，且不同任务互不影响", () => {
@@ -114,7 +114,7 @@ describe("联网检索额度", () => {
     const outcome = await searchWeb("某省 居民医保 缴费标准", { taskId: "task-f" });
 
     expect(outcome.limited).toBe("cooldown");
-    expect(outcome.note).toContain("额度已用完");
+    expect(outcome.note).toContain("稍等");
     expect(checkSearchQuota("task-f").reason).toBe("cooldown");
   });
 });

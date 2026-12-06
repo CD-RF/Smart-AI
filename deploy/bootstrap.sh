@@ -7,7 +7,9 @@
 set -Eeuo pipefail
 
 # Optional key/value file uploaded next to this script:
-#   DOMAIN=... ADMIN_TOKEN=... DEEPSEEK_API_KEY=...
+#   DOMAIN=... ADMIN_TOKEN=... DEEPSEEK_API_KEY=... DASHSCOPE_API_KEY=...
+#   BOCHA_API_KEY=... TAVILY_API_KEY=... SERPER_API_KEY=... WEB_SEARCH_PROVIDER=...
+# 只更新这个文件里明确出现的键，其余保持 $APP_ROOT/deploy/.env 里的原值。
 ENV_FILE="${SMART_AI_ENV_FILE:-/root/smartai.env}"
 if [ -f "$ENV_FILE" ]; then
   set -a
@@ -86,22 +88,48 @@ unzip -oq "$SRC_ZIP" -d "$APP_ROOT"
 log "6/7 configure environment and build"
 cd "$APP_ROOT/deploy"
 
+ENV_OUT="$APP_ROOT/deploy/.env"
+# 重新部署时保留已有配置：以前这里是整份覆盖，重跑一次就会把没在
+# deploy.ps1 命令行上传的密钥（DashScope、博查等）抹掉，并轮换 ADMIN_TOKEN。
+# 现在只更新本次明确提供的值，其余原样保留。
+[ -f "$ENV_OUT" ] || : > "$ENV_OUT"
+chmod 600 "$ENV_OUT"
+
+set_env() {
+  local key="$1" value="$2"
+  if grep -q "^${key}=" "$ENV_OUT"; then
+    sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_OUT"
+  else
+    printf '%s=%s\n' "$key" "$value" >> "$ENV_OUT"
+  fi
+}
+
+set_env DOMAIN "$DOMAIN"
+
 # Never ship an empty admin token: an unset ADMIN_TOKEN makes /admin/policies
-# writable by anyone who finds the URL.
-if [ -z "${ADMIN_TOKEN:-}" ]; then
+# writable by anyone who finds the URL. 已有值优先，避免重跑部署后口令突然变化。
+if [ -n "${ADMIN_TOKEN:-}" ]; then
+  set_env ADMIN_TOKEN "$ADMIN_TOKEN"
+elif grep -qE '^ADMIN_TOKEN=.+' "$ENV_OUT"; then
+  echo "kept the existing ADMIN_TOKEN from $ENV_OUT"
+else
   ADMIN_TOKEN="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   echo "ADMIN_TOKEN was not supplied, generated one:"
   echo "  $ADMIN_TOKEN"
-  echo "  (stored in $APP_ROOT/deploy/.env; keep it, it is required for policy writes)"
+  echo "  (stored in $ENV_OUT; keep it, it is required for policy writes)"
+  set_env ADMIN_TOKEN "$ADMIN_TOKEN"
 fi
 
-{
-  printf 'DOMAIN=%s\n' "$DOMAIN"
-  printf 'ADMIN_TOKEN=%s\n' "$ADMIN_TOKEN"
-  if [ -n "${DEEPSEEK_API_KEY:-}" ]; then printf 'DEEPSEEK_API_KEY=%s\n' "$DEEPSEEK_API_KEY"; fi
-  if [ -n "${DEEPSEEK_MODEL:-}" ]; then printf 'DEEPSEEK_MODEL=%s\n' "$DEEPSEEK_MODEL"; fi
-} > .env
-chmod 600 .env
+if [ -n "${DEEPSEEK_API_KEY:-}" ]; then set_env DEEPSEEK_API_KEY "$DEEPSEEK_API_KEY"; fi
+if [ -n "${DEEPSEEK_MODEL:-}" ]; then set_env DEEPSEEK_MODEL "$DEEPSEEK_MODEL"; fi
+
+# 百炼：图片字段抽取 / 检索重排 / 政策向量化，一个 Key 覆盖三项。
+if [ -n "${DASHSCOPE_API_KEY:-}" ]; then set_env DASHSCOPE_API_KEY "$DASHSCOPE_API_KEY"; fi
+# 联网核对通道：任填一个即可，未传的通道保持服务器原值。
+if [ -n "${BOCHA_API_KEY:-}" ]; then set_env BOCHA_API_KEY "$BOCHA_API_KEY"; fi
+if [ -n "${TAVILY_API_KEY:-}" ]; then set_env TAVILY_API_KEY "$TAVILY_API_KEY"; fi
+if [ -n "${SERPER_API_KEY:-}" ]; then set_env SERPER_API_KEY "$SERPER_API_KEY"; fi
+if [ -n "${WEB_SEARCH_PROVIDER:-}" ]; then set_env WEB_SEARCH_PROVIDER "$WEB_SEARCH_PROVIDER"; fi
 
 docker compose -f docker-compose.prod.yml up -d --build
 

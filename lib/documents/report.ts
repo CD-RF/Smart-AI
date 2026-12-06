@@ -23,7 +23,7 @@ export type MaterialReport = {
     sizeLabel: string;
     pages?: number;
     textLength: number;
-    source: "文本层" | "图片识别（OCR）";
+    source: "文档文字" | "图片识别";
     ocrConfidence?: number;
   };
   checks: MaterialCheck[];
@@ -138,14 +138,14 @@ export function buildMaterialReport(
       : `已读取 ${document.textLength} 字，识别到 ${hitCount}/${checks.length} 类${moduleLabel}关键信息。`;
 
   const extraction = options.extraction ?? null;
-  const headline = extraction?.documentType ? `${headlineBase}视觉识别为「${extraction.documentType}」。` : headlineBase;
+  const headline = extraction?.documentType ? `${headlineBase}识别为「${extraction.documentType}」。` : headlineBase;
 
   const warnings: string[] = [];
   if (empty) {
-    warnings.push("文件可能是扫描件、加密 PDF 或纯图片，文字层为空。");
+    warnings.push("文件可能是扫描件、加密 PDF 或纯图片，没有读到文字。");
   }
   if (document.ocrUsed) {
-    warnings.push(`文字来自页面图片识别（OCR），置信度 ${document.ocrConfidence ?? 0}%，姓名、证件号、金额请对照原件核对。`);
+    warnings.push(`文字由图片自动识别，把握约 ${document.ocrConfidence ?? 0}%，姓名、证件号、金额请对照原件核对。`);
   }
   if (document.pages && document.ocrUsed && document.ocrPages && document.ocrPages < document.pages) {
     warnings.push(`仅识别了前 ${document.ocrPages} 页，其余页面请核对原文。`);
@@ -155,7 +155,7 @@ export function buildMaterialReport(
   }
   const missing = checks.filter((item) => !item.hit).map((item) => item.label);
   if (!empty && missing.length) {
-    warnings.push(`未出现「${missing.slice(0, 3).join("」「")}」相关内容，可能材料不齐，也可能只是表述不同，请人工确认。`);
+    warnings.push(`未出现「${missing.slice(0, 3).join("」「")}」相关内容，可能材料不齐，也可能只是表述不同，请对照原件核对。`);
   }
 
   // 字段级核对：材料「有没有」之外，再判断「对不对」。
@@ -185,7 +185,7 @@ export function buildMaterialReport(
       });
     }
 
-    warnings.push(`关键字段由视觉模型识别（把握 ${Math.round(extraction.confidence * 100)}%），姓名与证件号已掩码，请对照原件核对。`);
+    warnings.push(`关键字段由自动识别读出（把握 ${Math.round(extraction.confidence * 100)}%），姓名与证件号已做遮挡，请对照原件核对。`);
     const yearMismatch = fieldChecks.find((item) => item.label === "所属年度" && item.ok === false);
     if (yearMismatch) {
       warnings.unshift(`凭证年度为 ${yearMismatch.value}，与本次办理年度 ${options.expectedYear} 不一致，可能拿错年份。`);
@@ -214,7 +214,7 @@ export function buildMaterialReport(
       sizeLabel: formatBytes(document.size),
       pages: document.pages,
       textLength: document.textLength,
-      source: document.ocrUsed ? "图片识别（OCR）" : "文本层",
+      source: document.ocrUsed ? "图片识别" : "文档文字",
       ocrConfidence: document.ocrConfidence,
     },
     checks,

@@ -183,7 +183,7 @@ export function UploadDialog({ open, serviceType, onClose, onComplete }: Props) 
           />
           <Upload size={22} aria-hidden="true" />
           <strong>从本地选择文件或图片</strong>
-          <span>支持 PDF、DOCX、TXT、PNG、JPG、WEBP，单个不超过 10MB，一次最多 {MAX_FILES} 个；手机上会打开相册或文件。</span>
+          <span>文档和手机照片都可以，单个不超过 10MB，一次最多 {MAX_FILES} 个；手机上会打开相册或文件。</span>
         </label>
 
         {files.length > 0 && (
@@ -208,7 +208,7 @@ export function UploadDialog({ open, serviceType, onClose, onComplete }: Props) 
                     <span className="upload-icon">{isImage(file.name) ? <ImageIcon size={18} aria-hidden="true" /> : <FileText size={18} aria-hidden="true" />}</span>
                     <span className="upload-name">
                       <strong>{file.name}</strong>
-                      <small>{sizeLabel(file.size)} · {isImage(file.name) ? "图片（OCR 识别）" : "文档（文字提取）"}</small>
+                      <small>{sizeLabel(file.size)} · {isImage(file.name) ? "图片 · 自动识别文字" : "文档 · 读取文字"}</small>
                     </span>
                   </label>
                   <button className="icon-button upload-remove" type="button" onClick={() => remove(index)} disabled={pending} aria-label={`移除 ${file.name}`}>

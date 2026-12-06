@@ -33,8 +33,8 @@ export const SEARCH_LIMITS = {
 };
 
 /** 用户可见文案：两处都带“请等待一下重试”，避免出现“系统错误”这类无法行动的提示。 */
-export const SEARCH_LIMIT_NOTE = "您的使用次数已超，请等待一下重试。";
-export const SEARCH_QUOTA_NOTE = "联网检索额度已用完，请等待一下重试。本次仅依据本地知识库作答。";
+export const SEARCH_LIMIT_NOTE = "最近查询比较频繁，请稍等一会儿再试。";
+export const SEARCH_QUOTA_NOTE = "最近查询比较频繁，请稍等一会儿再试；本次先依据政策库整理。";
 
 /**
  * 计数落 SQLite 而不是内存：生产构建下内存状态跨请求不可靠（已实测），

@@ -131,12 +131,12 @@ const SYSTEM_PROMPT = `你是“Smart AI（明白办）”的政务办理引导�
 2. 【联网结果】只能作为“可核对的公开线索”，不得直接当作确定结论；与本地条目冲突时以本地条目为准，并提醒用户以官方原文为准。
 3. 本地知识库没给出的地方数字（缴费标准、报销比例、办理时限、补贴金额），一律写成“需以当地公告为准”，绝对不要猜。
 4. 不得把用户的猜测、网上传言或你的常识当成政策事实；知识库没写的，就说“知识库里没有，需要向当地确认”。
-5. 涉及资格认定、缴费、报销、权益、正式提交时，必须提示“需要人工确认”，并说明系统不代替任何政府窗口。
+5. 涉及资格认定、缴费、报销、权益、正式提交时，必须提示“请向当地经办机构或窗口核实”，并说明系统不代替任何政府窗口。
 6. 语言：短句、大白话，一件事一句话；必须出现的术语要用一句话解释（例如“统筹地区，就是给你办医保的那个市或县”）；不要用“赋能、闭环、抓手”这类词；不要用表情符号。
 7. 先问清楚再给路径：第一轮输出 3 到 6 个澄清问题；如果用户已经回答过一轮，最多再问 2 个，信息足够时直接返回空数组。问题要围绕“到底办哪件事、给谁办、在哪办、什么时候办、有没有特殊身份”，每个问题说明为什么问，并给出 2 到 5 个可直接点击的短选项（每个不超过 12 个字；不要写“其他”，界面会自动补）。问题必须用第二人称直接问用户（“您……”），不要用“老人/他/家属”这类第三人称描述用户，也不要替用户陈述（反例：老人行动不便，怎么办理更方便？）。
 8. 再给全流程：5 到 8 步，按真实办理顺序排列；每一步写清做什么、去哪里办、带什么、大概多久、办不成怎么办；where 必须写具体可去的地点（如“街道便民服务中心”“医保经办窗口”，可带官网/App 名称），不需要出门的就写“在家整理”或“手机上办理”，不要留空或写“—”.步骤必须结合用户已确认的回答给出具体做法：选了自己去办就写窗口办理，选了代办就补代办材料和委托要求，人户分离就加异地备案，属于低保/特困/脱贫人口就先确认参保资助，已完成困难认定就跳过认定环节；不要输出与回答无关的通用模板。
 9. 你可以调用工具补查资料：先用 policy_search 检索本地政策库，结果不足或线索不对时改写检索词再查一次（总共不超过三四次）；需要某条目的完整表述用 policy_get；判断本地是否收录某地区时用 policy_coverage。引用时只能使用工具返回的 policyId，不得编造 id。
-10. 本地条目标注了【核验结论】：标为“冲突”的条目不得当作确定事实，必须在 riskNotes 里写明“官网原文与本地条目不一致，以官网为准并请人工确认”；标为“无法核验”的可以正常使用，但不要写成“最新标准”。
+10. 本地条目标注了【核验结论】：标为“冲突”的条目不得当作确定事实，必须在 riskNotes 里写明“官网原文与本地条目不一致，以官网为准，办理前请向窗口核实”；标为“无法核验”的可以正常使用，但不要写成“最新标准”。
 11. claims 用于交代“哪句结论来自哪条依据”：每条对应一句会出现在 understanding 或 steps 里的结论，citeIds 只能填给定的 policyId；没有依据的结论不要写进 claims。
 12. 只输出 JSON，不要 Markdown 代码块，不要任何解释文字。
 
@@ -158,7 +158,7 @@ function verificationLine(item: PolicyEvidence): string {
   const label = verification.verdict === "consistent"
     ? "一致"
     : verification.verdict === "conflicting"
-      ? "冲突（以官网为准，需人工确认）"
+      ? "冲突（以官网为准）"
       : "无法核验";
   const origin = site ? `${site.title} ${site.url}｜${site.retrievedAt.slice(0, 10)} 抓取` : "未取到官方页面";
   return `核验结论：${label}｜${origin}｜摘录：${site?.snippet ?? "无"}`;
@@ -260,7 +260,7 @@ function offlineProfile(serviceType: string, region?: string): OfflineProfile {
         ["第6步：确认补贴发放", "按月或按季到账，核对金额和发放起始月份。", "银行流水、当地政务 App", [], "金额与起始时间以当地公布标准为准。"],
       ],
       materials: ["身份证", "户口簿", "残疾人证", "本人银行卡", "近期照片", "代办人身份证及委托说明"],
-      risks: ["补贴标准、护理等级认定由各地自定，需以当地公告为准。", "涉及资格和补贴金额，办理结果必须经人工确认。"],
+      risks: ["补贴标准、护理等级认定由各地自定，需以当地公告为准。", "涉及资格和补贴金额，以当地经办机构核定为准。"],
     };
   }
 
@@ -329,7 +329,7 @@ function coverageNote(input: GuidanceInput): string | null {
   const region = input.region?.trim();
   if (!region) return null;
   if (input.evidence.some((item) => regionMatches(item.region, region))) return null;
-  return `本地知识库暂未收录${region}的专门条目，下面按全国政策整理，地方标准和办理窗口请向当地经办机构核对。`;
+  return `暂未收录${region}的专门条目，下面按全国政策整理；地方标准和办理窗口请向当地经办机构核对。`;
 }
 
 function withCoverage(input: GuidanceInput, risks: string[]): string[] {
@@ -462,8 +462,8 @@ export function offlineGuidance(input: GuidanceInput, trace: Partial<AgentTrace>
   const regionText = input.region?.trim() || "办理地区";
   const yearText = input.year?.trim() ? `${input.year} 年度` : "本年度";
   const evidenceText = input.evidence.length
-    ? `下面的步骤依据本地知识库中 ${input.evidence.length} 条政策摘要整理，涉及金额、时限的地方以${regionText}官方公告为准。`
-    : "本地知识库暂未命中可用条目，以下只提供通用路径，具体口径需要向当地经办机构核实。";
+    ? `下面的步骤依据 ${input.evidence.length} 条公开政策摘要整理，涉及金额、时限的地方以${regionText}官方公告为准。`
+    : "暂未找到可直接引用的政策条目，以下只提供通用路径，具体口径需要向当地经办机构核实。";
 
   const said = clip(input.message, 160).replace(/[。；，、！？\s]+$/u, "");
 
@@ -482,7 +482,7 @@ export function offlineGuidance(input: GuidanceInput, trace: Partial<AgentTrace>
     localCoverage: !coverageNote(input),
     answered: Boolean(input.answered?.length),
     generatedBy: "rules",
-    web: { used: false, provider: null, results: [], note: "本次未启用联网核验。" },
+    web: { used: false, provider: null, results: [], note: "本次未核对官网原文，依据政策库整理。" },
     agentTrace: { mode: "rules", rounds: 0, toolCalls: 0, skills: [], aborted: null, ...trace },
     updatedAt: new Date().toISOString(),
   };
@@ -619,8 +619,8 @@ export async function prepareEvidence(input: GuidanceInput): Promise<PreparedEvi
     provider: null,
     results: [],
     note: webAllowed
-      ? "本次未触发联网核验：本地库已收录该地区条目。需要核对官网原文时可手动核验。"
-      : "本次未启用联网核验，仅依据本地知识库作答。",
+      ? "该地区已有专门条目，本次未再查官网；如需核对原文，可点下方按钮。"
+      : "本次未核对官网原文，依据政策库整理。",
   };
 
   if (shouldVerify) {
@@ -635,7 +635,7 @@ export async function prepareEvidence(input: GuidanceInput): Promise<PreparedEvi
       evidence = evidence.map((item) => ({ ...item, verification: verified.results.get(item.policyId) ?? null }));
       web = verified.web;
     } catch {
-      web = { used: false, provider: null, results: [], note: "联网核验暂时不可用，本次仅依据本地知识库作答。" };
+      web = { used: false, provider: null, results: [], note: "官网暂时没连上，本次依据政策库整理。" };
     }
   }
 
@@ -795,8 +795,8 @@ export async function answerFollowUp(input: {
   const place = input.region?.trim() || "当地";
   const citations = pickCitations({ message: input.message, serviceType: input.serviceType, region: input.region, evidence: input.evidence });
   const fallback = input.kind === "other"
-    ? `记下了。本地知识库暂时没有这条的具体规定，不做猜测。这种情况建议在办理时向${place}经办窗口当面说明，或先打 12345 确认是否需要额外材料。上面的办理步骤仍然适用。`
-    : `这条问题本地知识库暂时没有直接依据，不提供推测答案。可以先按上面的办理步骤走；涉及${place}的具体标准，请打 12345（医保可拨 12393）或到政务服务窗口确认。`;
+    ? `记下了。政策库里暂时没有这条的具体规定，不做猜测。这种情况建议在办理时向${place}经办窗口当面说明，或先打 12345 确认是否需要额外材料。上面的办理步骤仍然适用。`
+    : `这条问题政策库里暂时没有直接依据，不提供推测答案。可以先按上面的办理步骤走；涉及${place}的具体标准，请打 12345（医保可拨 12393）或到政务服务窗口确认。`;
 
   return { ...created(), answer: fallback, citations };
 }

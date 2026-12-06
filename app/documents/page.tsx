@@ -10,10 +10,10 @@ export default function DocumentsPage() {
         <span className="eyebrow">材料解析</span>
         <h1 style={{ fontSize: 30 }}>上传并解析材料</h1>
         <p className="intro-copy">
-          支持 PDF、DOCX、TXT 文本提取，以及 PNG、JPG、WEBP 图片的本地 OCR；扫描版 PDF 会自动把页面转成图片识别。解析后会按所选模块给出材料核对报告。文件只在本次请求中读取，服务端不保存文件内容。
+          手里有通知单、申请表或证件照片，可以直接传上来。系统会读出上面的关键信息，按事项核对材料是否齐全、还缺哪几样，再告诉您下一步怎么做。文件只用于本次识别，不会被保存。
         </p>
         <p className="notice">
-          文字识别在服务端本地运行，不上传第三方识别服务；报告只用于自查，不代替官方审核。
+          识别在本站完成，不会把文件交给第三方；核对报告只用于自查，不代替官方审核。
         </p>
         <PrivacyNotice />
         <DocumentParser />

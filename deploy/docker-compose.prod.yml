@@ -8,11 +8,46 @@ services:
     environment:
       NODE_ENV: production
       NEXT_TELEMETRY_DISABLED: "1"
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
-      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
       SMART_AI_DB_PATH: /app/data/smart-ai.sqlite
-      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+
+      # 管理口令：/admin 下的写操作要用它，留空则管理接口只读。
+      ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
+
+      # 大模型：事项识别、办理解答、追问回答。
+      # 留空不影响使用，会退回“政策库整理”的固定路径。
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      DEEPSEEK_BASE_URL: "${DEEPSEEK_BASE_URL:-https://api.deepseek.com}"
+      DEEPSEEK_MODEL: "${DEEPSEEK_MODEL:-deepseek-chat}"
+
+      # 阿里云百炼（DashScope）：一个 Key 覆盖三件事
+      #   1) 材料图片的结构化字段抽取（如证件号、金额、日期）
+      #   2) 政策检索结果重排（相关性排序更准）
+      #   3) 政策向量化（还需先在库里有向量，见 README「向量检索」）
+      DASHSCOPE_API_KEY: "${DASHSCOPE_API_KEY:-}"
+      DASHSCOPE_VLM_MODEL: "${DASHSCOPE_VLM_MODEL:-qwen3-vl-plus}"
+      DASHSCOPE_EMBEDDING_MODEL: "${DASHSCOPE_EMBEDDING_MODEL:-text-embedding-v3}"
+      DASHSCOPE_RERANK_MODEL: "${DASHSCOPE_RERANK_MODEL:-gte-rerank-v2}"
+
+      # 功能开关：留空 = 开启（向量检索除外，库里没向量时会自动退回关键词检索）
+      # 显式写 false 才会关闭，用于临时降级排查问题。
+      VISION_EXTRACT_ENABLED: "${VISION_EXTRACT_ENABLED:-}"
+      RAG_VECTOR_ENABLED: "${RAG_VECTOR_ENABLED:-}"
+      RAG_RERANK_ENABLED: "${RAG_RERANK_ENABLED:-}"
+
+      # 联网核对通道：Tavily / 博查 / Serper 任填一个即可启用。
+      # 三个都留空时用无需 Key 的搜狗网页检索；也可用 WEB_SEARCH_PROVIDER 指定通道。
+      WEB_SEARCH_PROVIDER: "${WEB_SEARCH_PROVIDER:-}"
+      BOCHA_API_KEY: "${BOCHA_API_KEY:-}"
+      TAVILY_API_KEY: "${TAVILY_API_KEY:-}"
+      SERPER_API_KEY: "${SERPER_API_KEY:-}"
+
+      # 官网原文比对：默认开启，只抓白名单域名的正文。
+      WEB_VERIFY_ENABLED: "${WEB_VERIFY_ENABLED:-true}"
+      WEB_VERIFY_DOMAIN_ALLOWLIST: "${WEB_VERIFY_DOMAIN_ALLOWLIST:-}"
+
+      # 检索频次上限：单任务窗口 / 全局限流，防止额度被打空。
+      WEB_SEARCH_MAX_PER_TASK: "${WEB_SEARCH_MAX_PER_TASK:-6}"
+      WEB_SEARCH_MAX_PER_MINUTE: "${WEB_SEARCH_MAX_PER_MINUTE:-20}"
     volumes:
       - smartai_data:/app/data
     ports:

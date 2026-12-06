@@ -331,6 +331,9 @@ h1 { max-width: 680px; margin: 12px 0 10px; font-size: clamp(32px, 4vw, 48px); l
 .confirmation-card label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .confirmation-card .small-action { justify-self: start; }
 .confirmation-card .confirm-hint { color: #80502f; font-size: 12px; }
+.confirm-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.confirm-list label { align-items: flex-start; line-height: 1.5; }
+.confirm-list input { flex: none; margin-top: 3px; }
 html[data-font-scale="125"] body { zoom: 1.25; }
 html[data-font-scale="150"] body { zoom: 1.5; }
 html[data-font-scale="175"] body { zoom: 1.75; }
@@ -560,3 +563,48 @@ html[data-contrast="high"] .field-flag { background: #000; color: #fff; }
 }
 .policy-back { display: inline-flex; align-items: center; justify-self: start; min-height: 48px; padding: 0 16px; border: 2px solid #cbd8d4; border-radius: 8px; background: white; color: var(--ink); font-size: 16px; text-decoration: none; }
 .policy-back:hover { border-color: var(--green); color: var(--green-dark); }
+
+/* 办理前自查告知书：屏幕上像一张可核对的表，打印时去掉多余装饰。 */
+.doc-back { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 2px solid #cbd8d4; border-radius: 8px; background: white; color: var(--ink); font-size: 15px; text-decoration: none; }
+.doc-back:hover { border-color: var(--green); color: var(--green-dark); }
+.guide-doc { max-width: 820px; margin: 20px auto 0; padding: 32px 34px 26px; border: 1px solid var(--line); border-radius: 10px; background: var(--white); }
+.guide-doc-head { padding-bottom: 16px; border-bottom: 2px solid var(--green-dark); }
+.guide-doc-head h1 { margin: 8px 0 10px; font-size: 27px; line-height: 1.35; }
+.guide-doc-meta { margin: 0; color: var(--muted); font-size: 13px; }
+.guide-doc-warn { margin: 16px 0 0; padding: 11px 13px; border-left: 4px solid var(--orange); background: #fff7e9; color: #49331f; font-size: 14px; }
+.guide-doc-section { margin-top: 26px; }
+.guide-doc-section h2 { margin: 0 0 12px; font-size: 17px; color: var(--green-dark); }
+.guide-doc-section p { margin: 8px 0; color: #4d6268; font-size: 14px; }
+.guide-doc-checks { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.guide-doc-checks li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 9px; align-items: start; color: #33484e; font-size: 14px; line-height: 1.6; }
+.guide-doc-checks svg { color: var(--green); margin-top: 3px; }
+.guide-doc-materials { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.guide-doc-materials li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 15px; }
+.guide-doc-box { display: block; width: 15px; height: 15px; margin-top: 4px; border: 1.5px solid #8fa5a0; border-radius: 2px; }
+.guide-doc-note { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
+.guide-doc-steps { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.guide-doc-steps > li { padding-left: 13px; border-left: 3px solid var(--green-pale); }
+.guide-doc-steps strong { display: block; font-size: 15px; }
+.guide-doc-steps p { margin: 5px 0 7px; }
+.guide-doc-steps dl { display: grid; gap: 5px; margin: 0; font-size: 13px; }
+.guide-doc-steps dl > div { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; }
+.guide-doc-steps dt { color: var(--muted); }
+.guide-doc-steps dd { margin: 0; color: #33484e; }
+.guide-doc-evidence { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.guide-doc-evidence li { padding: 11px 13px; border: 1px solid var(--line); border-radius: 6px; background: #fbfcfb; }
+.guide-doc-evidence a { color: var(--blue); font-size: 14px; font-weight: 600; text-decoration: underline; }
+.guide-doc-evidence small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+.guide-doc-evidence p { margin: 7px 0 0; font-size: 13px; }
+.guide-doc-foot { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); }
+.guide-doc-foot p { margin: 0 0 8px; color: #4d6268; font-size: 13px; }
+.guide-doc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+@media print {
+  .doc-back, .guide-doc-actions { display: none !important; }
+  .guide-doc { max-width: none; margin: 0; padding: 0; border: 0; border-radius: 0; }
+  .guide-doc-section { break-inside: avoid; }
+  .guide-doc-evidence li { break-inside: avoid; }
+}
+@media (max-width: 620px) {
+  .guide-doc { padding: 22px 18px; }
+  .guide-doc-head h1 { font-size: 22px; }
+}

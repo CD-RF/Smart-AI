@@ -19,10 +19,10 @@ export default function HomePage() {
           <span className="brand-name">Smart AI<span className="brand-caption">明白办 · 公共服务助手</span></span>
         </Link>
         <nav className="nav" aria-label="主导航">
-          <Link href="/demo">场景体验</Link>
+          <Link href="/demo">常见情况</Link>
           <Link href="/documents">材料解析</Link>
           <Link href="/onboarding">无障碍设置</Link>
-          <Link href="/admin/policies">政策资料</Link>
+          <Link href="/policies">政策资料</Link>
         </nav>
         <div className="header-actions">
           <Link className="icon-button" href="/onboarding" aria-label="无障碍偏好设置" title="无障碍偏好设置">
@@ -39,7 +39,7 @@ export default function HomePage() {
           </div>
           <aside className="trust-note">
             <ShieldCheck size={21} aria-hidden="true" />
-            <p><strong>有依据，也有边界</strong><br />结果用于办理指引；涉及资格、费用或正式提交时，请以当地官方信息和人工确认结果为准。</p>
+            <p><strong>有依据，也有边界</strong><br />结果用于办理指引；涉及资格、费用或正式提交时，请以当地官方信息和窗口答复为准。</p>
           </aside>
         </section>
 
@@ -72,11 +72,11 @@ export default function HomePage() {
             <StartTask />
           </div>
           <aside className="demo-panel">
-            <h2><Sparkles size={18} aria-hidden="true" />快速体验</h2>
-            <p>使用虚拟场景查看办理流程，不需要填写真实个人信息。</p>
-            <Link className="demo-button" href="/task/new?scenario=medical&demo=1">医保缴费咨询 <ArrowRight size={16} aria-hidden="true" /></Link>
-            <Link className="demo-button" href="/task/new?scenario=student&demo=1">学生资助申请 <ArrowRight size={16} aria-hidden="true" /></Link>
-            <Link className="demo-button" href="/task/new?scenario=elderly&demo=1">老年服务材料准备 <ArrowRight size={16} aria-hidden="true" /></Link>
+            <h2><Sparkles size={18} aria-hidden="true" />不知道怎么开口？</h2>
+            <p>先看三种最常见的情况，换成自己的说法就能开始，不用填真实信息。</p>
+            <Link className="demo-button" href="/task/new?scenario=medical&sample=1">医保缴费咨询 <ArrowRight size={16} aria-hidden="true" /></Link>
+            <Link className="demo-button" href="/task/new?scenario=student&sample=1">学生资助申请 <ArrowRight size={16} aria-hidden="true" /></Link>
+            <Link className="demo-button" href="/task/new?scenario=elderly&sample=1">老年服务材料准备 <ArrowRight size={16} aria-hidden="true" /></Link>
           </aside>
         </section>
         <PrivacyNotice />

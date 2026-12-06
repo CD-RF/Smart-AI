@@ -48,6 +48,9 @@ export type StoredTask = {
   plan: string[];
   createdAt: string;
   userConfirmed: boolean;
+  /** 用户逐条勾选过的提示，用于生成《办理前自查告知书》。 */
+  acknowledgedRisks: string[];
+  confirmedAt: string | null;
   region: string | null;
   year: string | null;
   analysisSource: "deepseek" | "rules";
@@ -164,6 +167,9 @@ function migrate(db: DatabaseSync) {
   };
   addColumn("tasks", "guidance", "TEXT");
   addColumn("tasks", "agent_trace", "TEXT");
+  addColumn("tasks", "acknowledged_risks", "TEXT");
+  addColumn("tasks", "confirmed_at", "TEXT");
+  addColumn("audit_events", "detail", "TEXT");
   addColumn("policies", "last_verified_at", "TEXT");
   addColumn("policies", "verify_status", "TEXT");
   addColumn("policies", "official_domain", "TEXT");
@@ -231,6 +237,8 @@ function rowToTask(row: Record<string, unknown>): StoredTask {
     plan: parseJson<string[]>(String(row.plan), []),
     createdAt: String(row.created_at),
     userConfirmed: Number(row.user_confirmed) === 1,
+    acknowledgedRisks: parseJson<string[]>(row.acknowledged_risks ? String(row.acknowledged_risks) : null, []),
+    confirmedAt: row.confirmed_at ? String(row.confirmed_at) : null,
     region: row.region ? String(row.region) : null,
     year: row.year ? String(row.year) : null,
     analysisSource: row.analysis_source === "deepseek" ? "deepseek" : "rules",
@@ -242,13 +250,14 @@ function rowToTask(row: Record<string, unknown>): StoredTask {
 
 export function saveTask(task: StoredTask) {
   getDb().prepare(`
-    INSERT INTO tasks (id, owner, message, service_type, title, status, risk_level, missing_fields, known_facts, evidence, plan, created_at, user_confirmed, region, year, analysis_source, ai_summary, guidance, agent_trace)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO tasks (id, owner, message, service_type, title, status, risk_level, missing_fields, known_facts, evidence, plan, created_at, user_confirmed, acknowledged_risks, confirmed_at, region, year, analysis_source, ai_summary, guidance, agent_trace)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       owner=excluded.owner, message=excluded.message, service_type=excluded.service_type,
       title=excluded.title, status=excluded.status, risk_level=excluded.risk_level,
       missing_fields=excluded.missing_fields, known_facts=excluded.known_facts,
       evidence=excluded.evidence, plan=excluded.plan, user_confirmed=excluded.user_confirmed,
+      acknowledged_risks=excluded.acknowledged_risks, confirmed_at=excluded.confirmed_at,
       region=excluded.region, year=excluded.year, analysis_source=excluded.analysis_source,
       ai_summary=excluded.ai_summary, guidance=excluded.guidance, created_at=excluded.created_at,
       agent_trace=excluded.agent_trace
@@ -266,6 +275,8 @@ export function saveTask(task: StoredTask) {
     JSON.stringify(task.plan),
     task.createdAt,
     task.userConfirmed ? 1 : 0,
+    JSON.stringify(task.acknowledgedRisks ?? []),
+    task.confirmedAt,
     task.region,
     task.year,
     task.analysisSource,
@@ -340,14 +351,14 @@ export function deletePolicy(id: string) {
   return getDb().prepare("DELETE FROM policies WHERE policy_id = ?").run(id).changes > 0;
 }
 
-export function recordAuditRow(taskId: string, eventType: string, riskLevel: string | null, createdAt: string) {
-  getDb().prepare("INSERT INTO audit_events (task_id, event_type, risk_level, created_at) VALUES (?, ?, ?, ?)")
-    .run(taskId, eventType, riskLevel, createdAt);
+export function recordAuditRow(taskId: string, eventType: string, riskLevel: string | null, createdAt: string, detail: string | null = null) {
+  getDb().prepare("INSERT INTO audit_events (task_id, event_type, risk_level, created_at, detail) VALUES (?, ?, ?, ?, ?)")
+    .run(taskId, eventType, riskLevel, createdAt, detail);
 }
 
 export function listAuditRows(taskId: string) {
-  return getDb().prepare("SELECT task_id, event_type, risk_level, created_at FROM audit_events WHERE task_id = ? ORDER BY id ASC")
-    .all(taskId) as Array<{ task_id: string; event_type: string; risk_level: string | null; created_at: string }>;
+  return getDb().prepare("SELECT task_id, event_type, risk_level, created_at, detail FROM audit_events WHERE task_id = ? ORDER BY id ASC")
+    .all(taskId) as Array<{ task_id: string; event_type: string; risk_level: string | null; created_at: string; detail: string | null }>;
 }
 
 /**

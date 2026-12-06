@@ -8,7 +8,7 @@ export type MaterialReportData = {
     sizeLabel: string;
     pages?: number;
     textLength: number;
-    source: "文本层" | "图片识别（OCR）";
+    source: "文档文字" | "图片识别";
     ocrConfidence?: number;
   };
   checks: Array<{ label: string; hit: boolean }>;
@@ -43,7 +43,7 @@ export function MaterialReportView({ report }: { report: MaterialReportData }) {
       <p className="document-meta">
         {report.file.name} · {report.file.typeLabel} · {report.file.sizeLabel}
         {report.file.pages ? ` · ${report.file.pages} 页` : ""} · {report.file.textLength} 字 · 来源：{report.file.source}
-        {report.file.source === "图片识别（OCR）" ? `（置信度 ${report.file.ocrConfidence ?? 0}%）` : ""}
+        {report.file.source === "图片识别" ? `（识别把握 ${report.file.ocrConfidence ?? 0}%）` : ""}
       </p>
 
       <div className="material-checks" aria-label="材料要点核对">
@@ -59,7 +59,7 @@ export function MaterialReportView({ report }: { report: MaterialReportData }) {
         <div className="material-section material-fields">
           <strong>
             识别到的材料字段
-            {report.extracted ? <span className="field-source">视觉模型 · 把握 {Math.round(report.extracted.confidence * 100)}%</span> : null}
+            {report.extracted ? <span className="field-source">自动识别 · 把握 {Math.round(report.extracted.confidence * 100)}%</span> : null}
           </strong>
           <dl>
             {(report.fieldChecks ?? []).map((field) => (

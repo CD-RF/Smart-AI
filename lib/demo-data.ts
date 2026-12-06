@@ -18,6 +18,9 @@ export type DemoTask = {
   plan: string[];
   createdAt: string;
   userConfirmed?: boolean;
+  /** 用户逐条确认过的提示，用于生成《办理前自查告知书》。 */
+  acknowledgedRisks?: string[];
+  confirmedAt?: string;
   region?: string;
   year?: string;
   analysisSource?: "deepseek" | "rules";
@@ -40,6 +43,8 @@ function toTask(row: StoredTask): DemoTask {
     plan: row.plan,
     createdAt: row.createdAt,
     userConfirmed: row.userConfirmed,
+    acknowledgedRisks: row.acknowledgedRisks,
+    confirmedAt: row.confirmedAt ?? undefined,
     region: row.region ?? undefined,
     year: row.year ?? undefined,
     analysisSource: row.analysisSource,
@@ -100,6 +105,8 @@ export function createDemoTask(
     plan: [],
     createdAt: new Date().toISOString(),
     userConfirmed: false,
+    acknowledgedRisks: [],
+    confirmedAt: undefined,
     region: input.region,
     year: input.year,
     analysisSource: analysis ? "deepseek" : "rules",
@@ -125,6 +132,8 @@ function toStored(task: DemoTask, owner: string | null): StoredTask {
     plan: task.plan,
     createdAt: task.createdAt,
     userConfirmed: task.userConfirmed ?? false,
+    acknowledgedRisks: task.acknowledgedRisks ?? [],
+    confirmedAt: task.confirmedAt ?? null,
     region: task.region ?? null,
     year: task.year ?? null,
     analysisSource: task.analysisSource ?? "rules",

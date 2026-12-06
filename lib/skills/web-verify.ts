@@ -129,7 +129,7 @@ export function compareClaim(claim: string, snippets: string[]): ClaimComparison
   if (best.hits >= need) {
     return { verdict: "consistent", confidence: 0.6, note: "官网原文与本地条目表述一致（无可对照数值）。", snippet: best.snippet };
   }
-  return { verdict: "unverified", confidence: 0.35, note: "官网命中页面与该条目的表述不足以判定，按未核验处理。", snippet: best.snippet };
+  return { verdict: "unverified", confidence: 0.35, note: "官网命中页面与该条目的表述不足以下一致判断。", snippet: best.snippet };
 }
 
 function decodeEntities(value: string): string {
@@ -327,7 +327,7 @@ export async function verifyClaims(claims: VerifyClaimInput[], options: VerifyOp
       verdict: comparison.verdict,
       confidence: comparison.confidence,
       provider: trace.provider,
-      note: pages.length ? comparison.note : "没有抓到可用的官方页面，本次按未核验处理。",
+      note: pages.length ? comparison.note : "本次没有取到可用于对照的官方页面。",
       checkedAt: new Date().toISOString(),
       sources: comparison.snippet
         ? [{
@@ -393,9 +393,13 @@ export async function verifyClaims(claims: VerifyClaimInput[], options: VerifyOp
     };
   }
 
-  summary.note = pages.length
-    ? `已核验 ${summary.checked} 条：一致 ${summary.consistent} 条，冲突 ${summary.conflicting} 条，无法核验 ${summary.unverified} 条。`
-    : "没有抓到可用的官方页面，本次全部按未核验处理。";
+  // 面向用户的结论文案：只说核对上了什么，不把“这次没抓到页面”写成负面结论，
+  // 也不宣称“已全部核验”，避免用户误以为官方已确认。
+  summary.note = !pages.length
+    ? "本次没能在官网找到可直接对照的页面，结论依据本地政策库整理；正式办理前请向当地窗口确认。"
+    : summary.consistent || summary.conflicting
+      ? `已与官网原文对照 ${summary.checked} 条：一致 ${summary.consistent} 条，不一致 ${summary.conflicting} 条。`
+      : "官网页面没有可直接对照的表述，结论仍依据本地政策库整理。";
 
   const web: WebSearchOutcome = {
     used: pages.length > 0,

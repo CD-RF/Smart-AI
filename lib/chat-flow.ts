@@ -44,7 +44,7 @@ export async function runChatFlow(input: {
   const emit = input.emit ?? noop;
   const { taskId, clarification, answers = [], followUp } = input.body;
   const task = ownedTask(taskId, input.owner);
-  if (!task) return { ok: false, status: 404, error: "TASK_NOT_FOUND", message: "任务不存在或不属于当前会话。" };
+  if (!task) return { ok: false, status: 404, error: "TASK_NOT_FOUND", message: "这次咨询已经失效，请重新开始一次即可。" };
   const region = input.body.region ?? task.region;
   const year = input.body.year ?? task.year;
 
@@ -94,7 +94,7 @@ export async function runChatFlow(input: {
         serviceType === "medical_insurance" && !year ? "办理年份" : "",
       ].filter(Boolean);
 
-  emit({ type: "stage", stage: "retrieve", label: missingFields.length ? "正在确认还需要哪些信息" : "正在检索本地政策库" });
+  emit({ type: "stage", stage: "retrieve", label: missingFields.length ? "正在确认还需要哪些信息" : "正在检索政策库" });
   const evidence = missingFields.length
     ? []
     : await searchPolicies(message, {
@@ -128,8 +128,8 @@ export async function runChatFlow(input: {
         label: verifying
           ? `已核验 ${verifying.checked} 条官网原文`
           : prepared.coverage.covered
-            ? "本地已收录该地区政策"
-            : "本地未收录该地区，按全国口径整理",
+            ? "该地区已有专门条目"
+            : "该地区暂无专门条目，按全国口径整理",
       });
       emit({ type: "stage", stage: "generate", label: answered.length ? "正在按您的回答重排步骤" : "正在生成办理步骤" });
       guidance = await generateGuidance({
@@ -162,8 +162,10 @@ export async function runChatFlow(input: {
     region: region ?? task.region,
     year: year ?? task.year,
     userConfirmed: false,
+    acknowledgedRisks: [],
+    confirmedAt: undefined,
     status: missingFields.length ? "CLARIFYING" : "WAITING_CONFIRMATION",
-    plan: missingFields.length ? [] : ["确认当地官方办理渠道", "核对材料是否齐全", "在人工确认后再进行正式办理"],
+    plan: missingFields.length ? [] : ["确认当地官方办理渠道", "核对材料是否齐全", "带着自查告知书到窗口核实后再正式办理"],
   });
   if (!missingFields.length) {
     recordAuditEvent({
@@ -183,8 +185,8 @@ export async function runChatFlow(input: {
         ? guidance
           ? answered.length
             ? "已按您的回答更新结论与办理步骤，可继续点选剩余问题或直接看流程。"
-            : "已按右侧知识库条目生成解答与办理全流程，请先确认下方问题，再对照步骤办理。"
-          : "已完成政策检索。以下为内置政策库摘要，请以官方原文为准。"
-        : "没有找到适用的政策证据，因此不提供确定性结论。",
+            : "已按右侧列出的政策条目整理办理全流程，请先确认下方问题，再对照步骤办理。"
+          : "已完成政策检索。以下依据公开政策摘要整理，请以官方原文为准。"
+        : "暂未找到可直接引用的政策条目，因此不给出确定结论。",
   };
 }

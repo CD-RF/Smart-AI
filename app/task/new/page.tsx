@@ -29,15 +29,15 @@ const scenarios: Record<string, Scenario> = {
 export default async function NewTaskPage({
   searchParams,
 }: {
-  searchParams: Promise<{ scenario?: string; demo?: string }>;
+  searchParams: Promise<{ scenario?: string; sample?: string }>;
 }) {
-  const { scenario, demo } = await searchParams;
+  const { scenario, sample } = await searchParams;
   const config = scenario ? scenarios[scenario] : undefined;
   return (
     <main className="main">
       <Link href="/">← 返回首页</Link>
       <TaskWorkspace
-        initialMessage={config && demo === "1" ? config.sample : ""}
+        initialMessage={config && sample === "1" ? config.sample : ""}
         placeholder={config?.placeholder}
         scenario={config?.serviceType}
       />

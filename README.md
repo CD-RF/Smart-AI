@@ -106,7 +106,7 @@ https://wbapp-551hbcyvpjrcfwqseim6oe.app.workbuddy.host/?sharecode=6HHKLUBS53
 | 联网核验 | 抓官方域名原文做比对，给出“一致 / 冲突 / 无法核验”结论；冲突不覆盖本地条目 | 证据徽标 + 解答底部 |
 | 核验回流 | 官网原文先落草稿，人工口令审核后才入库 | `/admin/policies/drafts` |
 | 地图落点 | 按地点类型与当前城市生成高德搜索链接，不编造门牌号 | 每个办理步骤 |
-| 政策资料库 | 只读浏览，按事项筛选、可跳原文、支持关键词搜索；写接口默认关闭 | `/admin/policies` |
+| 政策资料库 | 只读浏览，按事项筛选、可跳原文、支持关键词搜索；写接口默认关闭 | `/policies`（旧 `/admin/policies` 跳转） |
 | 风险确认 | 涉及医疗、费用、资格的任务，必须勾选“已了解办理范围”才能记录 | 证据面板 |
 | 办理指南 | 打印或导出 PDF，含步骤、材料、依据与风险提示 | `/result/[id]` |
 | 无障碍 | 四档字号、高对比度、键盘焦点、跳过导航、语音播报降级 | `/onboarding` |
@@ -405,7 +405,7 @@ app/
   result/[id]/             办理指南（打印 / 导出 PDF）
   documents/               独立材料解析页
   onboarding/              无障碍设置
-  admin/policies/          只读政策资料库
+  policies/                只读政策资料库（公开）
   api/                     tasks / chat / confirmations / documents / policies / health
 components/                任务工作台、上传弹窗、材料报告、政策库、隐私提示
 lib/

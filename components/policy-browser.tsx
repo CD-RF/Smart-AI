@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ExternalLink, Phone, Search } from "lucide-react";
+import { cleanPolicyQuote, cleanPolicyTitle } from "@/lib/policies/display";
 
 type Policy = {
   policyId: string;
@@ -143,8 +144,8 @@ export function PolicyBrowser() {
               </span>
               <span className="policy-region">{policy.region ?? "全国"}</span>
             </div>
-            <h2>{policy.title}</h2>
-            <p>{policy.quote}</p>
+            <h2>{cleanPolicyTitle(policy.title)}</h2>
+            <p>{cleanPolicyQuote(policy.quote, 200, policy.title)}</p>
             <div className="policy-card-foot">
               <span>{policy.effectiveAt ? `${dateText(policy.effectiveAt)}起执行` : "执行时间以官方公布为准"}</span>
               <a className="policy-source" href={policy.sourceUrl} target="_blank" rel="noreferrer">

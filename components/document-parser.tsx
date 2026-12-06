@@ -17,6 +17,14 @@ type ParseResult = {
   report?: MaterialReportData;
 };
 
+function typeText(mimeType: string, name: string): string {
+  if (mimeType.includes("pdf")) return "PDF 文档";
+  if (mimeType.startsWith("image/")) return "图片";
+  if (mimeType.includes("word")) return "Word 文档";
+  if (mimeType.startsWith("text/")) return "文本文件";
+  return name.split(".").pop()?.toUpperCase() ?? "文件";
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -71,7 +79,7 @@ export function DocumentParser() {
     <div className="document-parser">
       <form onSubmit={submit}>
         <label className="document-module">
-          按哪个业务模块解析
+          这份材料是办哪类事项
           <select value={module} onChange={(event) => setModule(event.target.value)}>
             <option value="medical_insurance">社保缴纳</option>
             <option value="student_aid">高校助学金</option>
@@ -103,7 +111,7 @@ export function DocumentParser() {
             }}
           />
           <strong>选择或拖入一个文件</strong>
-          <span>支持 PDF、DOCX、TXT、PNG、JPG、WEBP，最大 10MB；图片和扫描版 PDF 会做本地 OCR，文件不在服务端保存。</span>
+          <span>文档和手机照片都可以，单个最大 10MB；图片和扫描件会自动识别文字，文件不会被保存。</span>
         </label>
         {file && <p className="document-file">已选择：{file.name}（{formatBytes(file.size)}）</p>}
         <div className="document-actions">
@@ -131,8 +139,8 @@ export function DocumentParser() {
             <MaterialReportView report={result.report} />
           ) : (
             <p className="document-meta">
-              {result.mimeType} · {formatBytes(result.size)}
-              {result.pages ? ` · ${result.pages} 页` : ""} · 提取 {result.textLength} 字
+              {typeText(result.mimeType, result.filename)} · {formatBytes(result.size)}
+              {result.pages ? ` · ${result.pages} 页` : ""} · 共 {result.textLength} 字
             </p>
           )}
           <details className="document-raw">

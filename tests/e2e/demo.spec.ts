@@ -18,7 +18,7 @@ test("首页到指南、材料解析与刷新恢复", async ({ page }) => {
   await page.getByRole("button", { name: "重新检查任务" }).click();
   await expect(page.locator(".guidance-panel")).toBeVisible();
 
-  // 材料上传后会生成结构化解析报告（文本文件走文本层，不涉及 OCR）
+  // 材料上传后会生成结构化解析报告（文本文件直接读取文字，不涉及图片识别）
   await page.getByRole("button", { name: "上传材料解析" }).click();
   await page.locator('.upload-dialog input[type="file"]').setInputFiles({
     name: "材料清单.txt", mimeType: "text/plain", buffer: Buffer.from("身份证 户口簿 社保卡 缴费凭证 2026年度 医保局"),
@@ -28,14 +28,18 @@ test("首页到指南、材料解析与刷新恢复", async ({ page }) => {
   await expect(page.locator(".material-report")).toContainText("材料解析报告");
   await page.locator(".material-report-details > summary").click();
   await expect(page.locator(".material-report .check-hit").first()).toBeVisible();
-  await page.getByLabel("已了解上述办理范围").check();
-  await page.getByRole("button", { name: "确认并记录" }).click();
-  await expect(page.getByRole("button", { name: "已记录确认" })).toBeDisabled();
+  // 办理前自查：逐条勾选后才能生成《办理前自查告知书》
+  const confirmBoxes = page.locator(".confirm-list input[type='checkbox']");
+  const confirmCount = await confirmBoxes.count();
+  expect(confirmCount).toBeGreaterThan(0);
+  for (let index = 0; index < confirmCount; index += 1) await confirmBoxes.nth(index).check();
+  await page.getByRole("button", { name: "确认并生成告知书" }).click();
+  await expect(page.getByRole("button", { name: "告知书已生成" })).toBeDisabled();
   const taskUrl = page.url();
-  await page.getByRole("link", { name: "查看办理指南" }).click();
-  await expect(page.getByRole("heading", { name: "现在该做什么" })).toBeVisible();
+  await page.getByRole("link", { name: "查看并打印告知书" }).click();
+  await expect(page.getByRole("heading", { name: "一、我已确认的事项" })).toBeVisible();
   await page.goto(taskUrl);
-  await expect(page.getByRole("button", { name: "已记录确认" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "告知书已生成" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -111,7 +115,7 @@ test("任务页面和变更 API 隔离不同会话", async ({ page, browser, req
   });
   expect(confirmed.status()).toBe(404);
   await page.goto(`/task/${id}`);
-  await expect(page.getByRole("heading", { name: "任务不可用" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "这次咨询已经失效" })).toBeVisible();
   await outsider.close();
 });
 

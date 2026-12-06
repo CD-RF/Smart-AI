@@ -39,4 +39,6 @@ export const policySearchSchema = z.object({
 export const confirmationSchema = z.object({
   taskId: z.string().regex(/^demo_[a-z0-9-]+$/),
   acknowledged: z.literal(true),
+  /** 用户逐条勾选过的提示，会写进《办理前自查告知书》，所以限制条数与长度。 */
+  risks: z.array(z.string().trim().min(1).max(160)).max(8).optional(),
 });

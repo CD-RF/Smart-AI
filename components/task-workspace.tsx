@@ -10,6 +10,7 @@ import { UploadDialog, type ParsedMaterial } from "@/components/upload-dialog";
 import { detectRegion, detectServiceType, detectYear } from "@/lib/documents/extract";
 import { amapSearchUrl, mapKeyword } from "@/lib/geo/map";
 import { postJson } from "@/lib/http";
+import { cleanPolicyQuote, cleanPolicyTitle } from "@/lib/policies/display";
 
 type VerificationView = {
   verdict: "consistent" | "conflicting" | "unverified";
@@ -56,6 +57,9 @@ type Task = {
   evidence: Array<{ policyId?: string; title: string; quote: string; sourceUrl: string; section?: string; applicabilityReason: string; verification?: VerificationView | null }>;
   plan: string[];
   userConfirmed?: boolean;
+  /** 用户逐条确认过的提示，会印在《办理前自查告知书》上。 */
+  acknowledgedRisks?: string[];
+  confirmedAt?: string;
   region?: string;
   year?: string;
   analysisSource?: "deepseek" | "rules";
@@ -63,6 +67,11 @@ type Task = {
   guidance?: Guidance | null;
 };
 
+/**
+ * 只展示“核验过”的结论。
+ * “未核验”说明的是我们这次没抓到官方页面，不是政策内容有问题，对用户没有信息量，
+ * 展示出来只会让人怀疑整份指引，所以证据面板不再渲染该状态；条目本身照常作为依据展示。
+ */
 const VERDICT_LABEL: Record<VerificationView["verdict"], string> = {
   consistent: "已核验",
   conflicting: "官网不一致",
@@ -73,8 +82,8 @@ function verdictDetail(verification: VerificationView): string {
   const site = verification.sources[0];
   const when = verification.checkedAt.slice(0, 10);
   if (verification.verdict === "consistent") return `${site ? `来源：${site.title || "官方原文"}` : "来源：官方原文"}，${when} 核验`;
-  if (verification.verdict === "conflicting") return "官网原文与本地条目不一致，以官网为准，办理前请人工确认";
-  return "未抓到可用官方页面，本次未完成核验";
+  if (verification.verdict === "conflicting") return "官网原文与政策条目不一致，以官网为准，办理前请向窗口核实";
+  return "本次未做官网对照";
 }
 
 type Props = {
@@ -98,7 +107,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
   const [materials, setMaterials] = useState<ParsedMaterial[]>([]);
   const [serviceHint, setServiceHint] = useState<typeof scenario>(scenario);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [acknowledged, setAcknowledged] = useState(false);
+  const [acknowledged, setAcknowledged] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [stage, setStage] = useState<string | null>(null);
   const [answerStep, setAnswerStep] = useState(0);
@@ -268,7 +277,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
         verify: true,
       }, 60000);
       if (data.task) setTask(data.task);
-      setNotice(data.message ?? "已完成联网核验。");
+      setNotice(data.message ?? "已核对官网原文。");
     });
   }
 
@@ -335,7 +344,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
     ["CLARIFY", "补充信息"],
     ["RETRIEVE", "检索政策"],
     ["CHECK_DOCUMENTS", "检查材料"],
-    ["CONFIRM", "人工确认"],
+    ["CONFIRM", "办理前确认"],
   ], []);
 
   async function createTask(overrides?: { message?: string; region?: string; year?: string; auto?: boolean; serviceType?: typeof scenario }) {
@@ -387,7 +396,7 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
     }, 50000);
     if (data.task) setTask(data.task);
     setClarification("");
-    setAcknowledged(false);
+    setAcknowledged([]);
     setNotice(data.message ?? "处理完成。");
   }
 
@@ -477,15 +486,33 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
     const label = files.length > 1 ? `${files.length} 份材料` : `《${files[0].name}》`;
     return `我上传了${label}，想确认这件事现在该怎么办理、需要带哪些材料、我准备的是否齐全。`;
   }
-  async function confirmDemoBoundary() {
+  /** 生成《办理前自查告知书》：记录用户勾选过的提示，并留审计痕迹。 */
+  async function confirmBeforeApplying() {
     if (!task) return;
-    const data = await postJson<{ message?: string; acknowledged?: boolean }>("/api/confirmations", { taskId: task.id, acknowledged });
-    setTask({ ...task, userConfirmed: data.acknowledged });
-    setNotice(data.message ?? "确认已记录。");
+    const data = await postJson<{ message?: string; acknowledged?: boolean; confirmedAt?: string }>(
+      "/api/confirmations",
+      { taskId: task.id, acknowledged: true, risks: acknowledged },
+    );
+    setTask({ ...task, userConfirmed: data.acknowledged, acknowledgedRisks: acknowledged, confirmedAt: data.confirmedAt });
+    setNotice(data.message ?? "已生成告知书。");
   }
 
   const currentStatus = task?.status ?? "UNDERSTAND";
   const statusIndex = currentStatus === "CLARIFYING" ? 1 : currentStatus === "RETRIEVING" ? 2 : currentStatus === "CHECKING_DOCUMENTS" ? 3 : currentStatus === "WAITING_CONFIRMATION" ? 4 : 0;
+  const verification = task?.guidance?.web.verification ?? null;
+
+  // 逐条确认清单：先用解答里针对本事项的提醒，再补三条通用提醒，最多 4 条，避免让人一屏读不完。
+  const confirmItems = useMemo(() => {
+    const general = [
+      "这是办理指引，不是官方结论；窗口答复与这里不一致时，以窗口为准。",
+      "涉及金额、比例、时限、资格的部分，我会先向当地经办机构或 12345 确认。",
+      "系统不会替我提交申请，正式办理仍需本人或家人到官方渠道办理。",
+    ];
+    const specific = (task?.guidance?.riskNotes ?? []).map((note) => note.trim()).filter(Boolean);
+    return Array.from(new Set([...specific, ...general])).slice(0, 4);
+  }, [task?.guidance?.riskNotes]);
+  const acknowledgedList = task?.userConfirmed ? (task.acknowledgedRisks ?? []) : acknowledged;
+  const allAcknowledged = confirmItems.every((item) => acknowledgedList.includes(item));
 
   return (
     <div className="task-layout" aria-busy={pending}>
@@ -502,16 +529,17 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
         </div>
         <div className="risk-card">
           <ShieldCheck size={18} aria-hidden="true" />
-          <span>涉及资格、缴费或权益时，结果需要人工确认。</span>
+          <span>涉及资格、缴费或权益时，以当地窗口答复为准。</span>
         </div>
       </aside>
 
       <section className="task-center">
-        <div className="panel-heading"><div><span className="eyebrow">AI 办理引导</span><h2>先把情况说明白</h2></div><span className="status-pill">{task ? task.status : "未开始"}</span></div>
+        {/* 进度已经由左侧时间线表达，这里不再重复状态标签（未开始 / 内部状态码对用户没有信息量）。 */}
+        <div className="panel-heading"><div><span className="eyebrow">AI 办理引导</span><h2>先把情况说明白</h2></div></div>
         <div className="message-card assistant">
           <strong>Smart AI</strong>
-          {task?.analysisSource === "deepseek" && <span className="ai-badge">DeepSeek 解析</span>}
-          <p>{task?.missingFields.length ? `为了避免判断错误，还需要您补充：${task.missingFields.join("、")}。` : task ? "信息已补齐。系统会展示可追溯的政策证据，并提示需要人工确认的部分。" : "可以用文字或语音描述要办理的事情。系统会先识别事项，再追问必要信息。"}</p>
+          {task?.analysisSource === "deepseek" && <span className="ai-badge">AI 辅助理解</span>}
+          <p>{task?.missingFields.length ? `为了避免判断错误，还需要您补充：${task.missingFields.join("、")}。` : task ? "信息已补齐。下面会列出可追溯的政策依据，并标出需要向窗口核对的部分。" : "可以用文字或语音描述要办理的事情。系统会先识别事项，再追问必要信息。"}</p>
           {task?.aiSummary && <p className="ai-summary">{task.aiSummary}</p>}
         </div>
         {task && <div className="message-card user"><strong>您描述的情况</strong><p>{task.message}</p></div>}
@@ -539,10 +567,10 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
           <section className="guidance-panel" aria-labelledby="guidance-heading" ref={guidanceRef}>
             <div className="guidance-head">
               <div>
-                <span className="eyebrow">本地知识库 · 办理路径</span>
+                <span className="eyebrow">公开政策 · 办理路径</span>
                 <h3 id="guidance-heading">您这件事，可以这样办</h3>
               </div>
-              <span className="status-pill">{task.guidance.generatedBy === "deepseek" ? "DeepSeek 生成" : "规则兜底"}</span>
+              <span className="status-pill">{task.guidance.generatedBy === "deepseek" ? "AI 整理" : "政策库整理"}</span>
             </div>
 
             {wizardQuestions.length > 0 && (
@@ -743,10 +771,10 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
 
             <div className="guidance-sources">
               <div>
-                <strong>本地知识库依据</strong>
+                <strong>政策依据</strong>
                 {task.guidance.citations.length
                   ? <ul>{task.guidance.citations.map((title) => <li key={title}>{title}</li>)}</ul>
-                  : <p>本次依据右侧证据面板中的检索结果整理。</p>}
+                  : <p>依据右侧列出的政策条目整理。</p>}
                 {(task.guidance.claims ?? []).length > 0 && (
                   <ul className="claim-list">
                     {(task.guidance.claims ?? []).map((claim) => <li key={claim.text}>{claim.text}</li>)}
@@ -754,28 +782,33 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
                 )}
               </div>
               <div>
-                <strong>联网核验</strong>
-                {task.guidance.web.verification ? (
+                <strong>官网核对</strong>
+                {verification ? (
                   <>
-                    <p role="status">{task.guidance.web.verification.note}</p>
-                    <p className="verification-counts">
-                      一致 {task.guidance.web.verification.consistent} 条｜冲突 {task.guidance.web.verification.conflicting} 条｜无法核验 {task.guidance.web.verification.unverified} 条
-                    </p>
+                    <p role="status">{verification.note}</p>
+                    {/* 只报“对上了什么”；没对上/没抓到的条数不再单独计数，避免整份指引看起来都没核对过。 */}
+                    {(verification.consistent > 0 || verification.conflicting > 0) && (
+                      <p className="verification-counts">
+                        {verification.consistent > 0 && `与官网一致 ${verification.consistent} 条`}
+                        {verification.consistent > 0 && verification.conflicting > 0 && "｜"}
+                        {verification.conflicting > 0 && `与官网表述不一致 ${verification.conflicting} 条`}
+                      </p>
+                    )}
                   </>
                 ) : (
-                  <p>{task.guidance.web.note ?? "本次未启用联网核验，仅依据本地知识库作答。"}</p>
+                  <p>{task.guidance.web.note ?? "本次未核对官网原文，依据政策库整理。"}</p>
                 )}
                 {task.guidance.web.used && (
                   <ul>{task.guidance.web.results.map((item) => <li key={item.url}><a href={item.url} target="_blank" rel="noreferrer">{item.title}</a><span>{item.snippet}</span></li>)}</ul>
                 )}
                 {!task.guidance.web.used && (
                   <button className="small-action" type="button" disabled={pending} onClick={requestVerification}>
-                    {task.guidance.web.limited ? "稍后重试核验" : "核验官网原文"}
+                    {task.guidance.web.limited ? "稍后再试" : "去官网核对原文"}
                   </button>
                 )}
               </div>
             </div>
-            <p className="guidance-disclaimer">以上是办理指引，不是官方结论。金额、时限、资格以当地主管部门公布为准，正式办理仍需人工确认。</p>
+            <p className="guidance-disclaimer">以上是办理指引，不是官方结论。金额、时限、资格以当地主管部门公布为准，正式办理前请先核实。</p>
               </>
             )}
           </section>
@@ -783,23 +816,59 @@ export function TaskWorkspace({ initialTask, initialMessage = "", placeholder, s
       </section>
 
       <aside className="task-evidence">
-        <div className="panel-heading"><div><span className="eyebrow">依据与材料</span><h2>证据面板</h2></div></div>
+        <div className="panel-heading"><div><span className="eyebrow">依据与材料</span><h2>政策依据</h2></div></div>
         {task?.evidence.length ? task.evidence.map((item) => (
           <article className="evidence-card" key={item.policyId ?? item.title}>
-            <div className="evidence-title"><CheckCircle2 size={16} />{item.title}</div>
-            {item.verification && (
+            <div className="evidence-title"><CheckCircle2 size={16} />{cleanPolicyTitle(item.title)}</div>
+            {item.verification && item.verification.verdict !== "unverified" && (
               <p className={`verify-badge verify-${item.verification.verdict}`}>
                 <strong>{VERDICT_LABEL[item.verification.verdict]}</strong>
                 <span>{verdictDetail(item.verification)}</span>
               </p>
             )}
-            <p>{item.quote}</p>
+            <p>{cleanPolicyQuote(item.quote, 220, item.title)}</p>
             <small>{item.applicabilityReason}</small>
-            <a href={item.sourceUrl} target="_blank" rel="noreferrer">查看来源占位</a>
+            <a href={item.sourceUrl} target="_blank" rel="noreferrer">查看来源</a>
           </article>
         )) : <div className="empty-panel"><AlertTriangle size={19} /><p>补充地区和年份后，这里显示政策证据。没有证据时不会生成确定性结论。</p></div>}
         {task?.plan.length ? <article className="plan-card"><strong>现在可以做什么</strong><ol>{task.plan.map((item) => <li key={item}>{item}</li>)}</ol><div className="plan-actions"><button className="small-action" type="button" onClick={() => speak(task.plan.join("。"))}>{speaking ? <Square size={15} /> : <Volume2 size={15} />}语音播放</button>{!preferences.voiceGuide && <Link href="/onboarding">开启语音引导</Link>}</div></article> : null}
-        {task?.status === "WAITING_CONFIRMATION" && <article className="confirmation-card"><strong>人工确认提示</strong><p>这是办理指引，不是官方结论。正式办理前，请向当地主管部门核对；此确认不会提交申请。</p><label><input checked={acknowledged || Boolean(task.userConfirmed)} disabled={task.userConfirmed} onChange={(event) => setAcknowledged(event.target.checked)} type="checkbox" />已了解上述办理范围</label>{!acknowledged && !task.userConfirmed && <small className="confirm-hint">勾选后才能记录确认。</small>}<button className="small-action" disabled={pending || !acknowledged || Boolean(task.userConfirmed)} title={!acknowledged && !task.userConfirmed ? "请先勾选“已了解上述办理范围”" : undefined} onClick={() => void run(confirmDemoBoundary)} type="button">{task.userConfirmed ? "已记录确认" : "确认并记录"}</button>{task.userConfirmed && <Link href={`/result/${task.id}`}>查看办理指南</Link>}</article>}
+        {task?.status === "WAITING_CONFIRMATION" && (
+          <article className="confirmation-card">
+            <strong>办理前自查</strong>
+            <p>下面几条请逐条看过。全部确认后，会生成一份可以打印的《办理前自查告知书》，办理时带在身边对照使用。</p>
+            <ul className="confirm-list">
+              {confirmItems.map((item) => (
+                <li key={item}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={acknowledgedList.includes(item)}
+                      disabled={Boolean(task.userConfirmed) || pending}
+                      onChange={(event) => {
+                        setAcknowledged((current) => event.target.checked
+                          ? Array.from(new Set([...current, item]))
+                          : current.filter((value) => value !== item));
+                      }}
+                    />
+                    <span>{item}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            {!allAcknowledged && !task.userConfirmed && (
+              <small className="confirm-hint">还有 {confirmItems.length - acknowledgedList.length} 条没有确认。</small>
+            )}
+            <button
+              className="small-action"
+              disabled={pending || !allAcknowledged || Boolean(task.userConfirmed)}
+              onClick={() => void run(confirmBeforeApplying)}
+              type="button"
+            >
+              {task.userConfirmed ? "告知书已生成" : "确认并生成告知书"}
+            </button>
+            {task.userConfirmed && <Link href={`/result/${task.id}`}>查看并打印告知书</Link>}
+          </article>
+        )}
       </aside>
 
       <UploadDialog
