@@ -155,9 +155,16 @@ else
 fi
 
 log "7/7 wait for the app health endpoint"
+# 只在“这一次拉起的新容器”内部做检查。
+# 原来 curl 宿主机 127.0.0.1:3000：端口被别的进程占着时会打到旧进程上，
+# 于是容器根本没起来也照样打印 “app is healthy”，把人骗过去。
 HEALTHY=0
+APP_CID=""
 for _ in $(seq 1 60); do
-  if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+  APP_CID="$(docker compose -f docker-compose.prod.yml ps -q app 2>/dev/null || true)"
+  if [ -n "$APP_CID" ] && docker exec "$APP_CID" node -e \
+    "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" \
+    >/dev/null 2>&1; then
     HEALTHY=1
     break
   fi
@@ -166,11 +173,11 @@ done
 
 if [ "$HEALTHY" -eq 1 ]; then
   echo "app is healthy:"
-  curl -fsS http://127.0.0.1:3000/api/health
-  echo
+  docker exec "$APP_CID" node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>r.text()).then(t=>console.log(t))"
 else
-  echo "app did not become healthy in 120s; showing logs"
-  docker compose -f docker-compose.prod.yml logs --tail=80 app
+  echo "app did not become healthy in 120s; showing state and logs"
+  docker compose -f docker-compose.prod.yml ps || true
+  docker compose -f docker-compose.prod.yml logs --tail=80 app || true
 fi
 
 echo

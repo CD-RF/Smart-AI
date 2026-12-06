@@ -50,8 +50,12 @@ services:
       WEB_SEARCH_MAX_PER_MINUTE: "${WEB_SEARCH_MAX_PER_MINUTE:-20}"
     volumes:
       - smartai_data:/app/data
-    ports:
-      - "127.0.0.1:3000:3000"
+    # 不再把 3000 端口发布到宿主机：Caddy 通过 compose 内网直接访问 app:3000，
+    # 宿主机上既不需要它的端口，也就不会和别的进程抢 3000（之前正是这里导致
+    # “Bind for 127.0.0.1:3000 failed: port is already allocated”，app 起不来）。
+    # 需要在宿主机上手工探测时，用：docker compose exec app node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>r.text()).then(console.log)"
+    expose:
+      - "3000"
     healthcheck:
       test:
         [
