@@ -26,7 +26,6 @@
 ## 目录
 
 - [项目简介](#项目简介)
-- [界面预览](#界面预览)
 - [核心能力](#核心能力)
 - [快速开始](#快速开始)
 - [一次完整办理](#一次完整办理)
@@ -74,6 +73,14 @@
 办理指南（可打印 / 导出 PDF）
 ```
 
+### 界面概览
+
+首页把三类事项做成并排的大卡片，输入框、材料上传与语音描述集中在同一屏，用户从任一路径都能起步。
+
+<p align="center">
+  <img src="docs/images/home.png" width="960" alt="首页：三类事项入口、一句话输入框、材料上传与语音描述">
+</p>
+
 ### 适用人群
 
 | 人群 | 典型困难 | 对应设计 |
@@ -82,34 +89,6 @@
 | 残障人士 | 行动不便、需要代办 | 代办路径、上门与代报提示、办理地点地图定位 |
 | 学生家庭 | 分不清资助类型和材料 | 助学类型分流、困难认定前置提示、材料清单核对 |
 | 低数字素养人群 | 不会写长句、看不懂术语 | 一句话起头、从材料反推问题、步骤化中文表述 |
-
----
-
-## 界面预览
-
-首页把三类事项做成并排的大卡片，输入框、材料上传与语音描述集中在同一屏，用户从任一路径都能起步。
-
-<p align="center">
-  <img src="docs/images/home.png" width="900" alt="首页：三类事项入口、一句话输入框、材料上传与语音描述">
-</p>
-
-选定事项后进入任务工作台。左侧是五步进度，中间是当前需要补充的信息，右侧列出依据来源与待核对材料，页面在补充阶段只索取必要字段。
-
-<p align="center">
-  <img src="docs/images/task-new.png" width="900" alt="任务工作台：理解需求、补充信息、检索政策、检查材料、办理前确认">
-</p>
-
-政策资料库收录 264 条公开摘要，可按事项筛选，也可直接跳转官方原文；每条注明适用地区与生效日期。
-
-<p align="center">
-  <img src="docs/images/policies.png" width="760" alt="政策资料库：按事项筛选、条目摘录与原文跳转">
-</p>
-
-材料解析页单独承担凭证核对，用户把身份证、户口簿或缴费凭证交给系统，得到字段级的核对结论。
-
-<p align="center">
-  <img src="docs/images/documents.png" width="900" alt="材料解析页：上传材料并查看字段抽取结果">
-</p>
 
 ---
 
@@ -212,48 +191,12 @@ curl -s localhost:3000/api/health
 
 ### 总体架构
 
-```mermaid
-flowchart LR
-  subgraph browser["浏览器"]
-    direction TB
-    UI["页面与组件<br/>App Router"]
-    A11Y["无障碍 / 语音"]
-  end
+<p align="center">
+  <img src="docs/images/architecture.png" width="1000" alt="技术架构：用户端、Next.js 服务端与外部服务的分层关系">
+</p>
 
-  subgraph server["Next.js 服务端"]
-    direction TB
-    API["Route Handlers<br/>Zod 校验"]
-    CORE["任务状态机<br/>澄清与步骤生成"]
-    SKILL["工具循环<br/>策略改写检索词"]
-    RAG["混合检索<br/>硬过滤 + 关键词 + 向量"]
-    DOC["文档解析<br/>PDF / DOCX / OCR"]
-    VERIFY["官网核对<br/>白名单抓取比对"]
-  end
-
-  subgraph ext["外部服务"]
-    direction TB
-    DS["DeepSeek<br/>识别与语言组织"]
-    BP["阿里云百炼<br/>视觉抽取 / 向量 / 重排"]
-    BC["博查<br/>官方网页线索"]
-    DB["SQLite<br/>政策库与任务"]
-    AMAP["高德地图<br/>地点检索链接"]
-  end
-
-  UI --> API
-  A11Y --> UI
-  API --> CORE
-  CORE --> SKILL
-  SKILL --> RAG
-  RAG --> DB
-  RAG --> BP
-  CORE --> DS
-  CORE --> DOC
-  DOC --> BP
-  CORE --> VERIFY
-  VERIFY --> BC
-  CORE --> AMAP
-  CORE --> DB
-```
+图示自上而下分为三层：用户端负责输入与呈现，服务端承接校验、状态机、工具循环、检索、核对与解析，
+外部服务提供模型、检索、存储与地图能力。底部三块给出降级链条、质量基线与部署形态。
 
 ### 分层
 
@@ -275,6 +218,7 @@ flowchart LR
 | 语言 | TypeScript 5.8 | 端到端类型约束；接口入参与模型输出均以 Zod 校验 |
 | UI | React 19 + 手写 CSS | 以手写样式控制布局，在 175% 字号与高对比模式下保持完全可控 |
 | 存储 | SQLite（`node:sqlite`） | 零运维、单文件、随容器挂载；任务与政策的数据量级由单文件承载即可 |
+| 检索 | 自建混合检索 | 政策库 264 条，先按地区、事项与有效期硬过滤，再做关键词与语义召回；语义与重排作为增量项，触发失败即退回关键词检索 |
 | 语言模型 | DeepSeek Chat（OpenAI 兼容） | 中文与 JSON 输出稳定、成本较低，可换成 Ollama 或 vLLM |
 | 视觉与向量 | 阿里云百炼：`qwen3-vl-plus`、`text-embedding-v3`、`gte-rerank-v2` | 一个 Key 覆盖材料图像字段抽取、语义召回与精排三层 |
 | 联网检索 | 博查（可选 Tavily、Serper、搜狗、必应） | 返回官方网页线索供核对使用，配额与冷却由调度层统一管理 |
@@ -410,16 +354,6 @@ DOCX / TXT → 直接抽取
 ## 无障碍与隐私
 
 字号四档、对比度可切换、键盘焦点可见、语音输入与播报均可在设置页调整，偏好保存在本地。
-
-<p align="center">
-  <img src="docs/images/onboarding.png" width="820" alt="无障碍设置页：字号、对比度、语音与简化模式">
-</p>
-
-手机端把三类事项与输入框压成单列，按钮高度与字号同步放大，适合单手操作。
-
-<p align="center">
-  <img src="docs/images/home-mobile.png" width="380" alt="移动端首页：单列事项卡片与大字号输入区">
-</p>
 
 - **字号**：100%、125%、150%、175% 四档，通过 `html[data-font-scale]` 全局缩放。
 - **对比度**：高对比模式覆盖正文、边框、按钮与焦点环。
