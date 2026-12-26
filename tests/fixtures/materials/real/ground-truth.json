@@ -1,0 +1,50 @@
+[
+  {
+    "id": "real-01",
+    "file": "real-01.png",
+    "documentType": null,
+    "issuer": null,
+    "year": "2024",
+    "amount": null,
+    "hasSeal": false,
+    "idTail": null,
+    "masked": ["amount", "idTail"],
+    "note": "单位社保缴费证明（模板，公司名与信用代码为占位）；有“单位公章”字样但无实体印章"
+  },
+  {
+    "id": "real-02",
+    "file": "real-02.png",
+    "documentType": null,
+    "issuer": null,
+    "year": "2023",
+    "amount": "2400元",
+    "hasSeal": false,
+    "idTail": null,
+    "masked": ["idTail"],
+    "note": "养老保险缴费单打印示例；图上的 15 位是社会保险登记号，不是身份证号"
+  },
+  {
+    "id": "real-03",
+    "file": "real-03.png",
+    "documentType": null,
+    "issuer": "福州市鼓楼区税务局",
+    "year": "2019",
+    "amount": null,
+    "hasSeal": true,
+    "idTail": null,
+    "masked": ["amount", "idTail"],
+    "note": "税务系统截图；填发日期 2019-11-05 可见，缴费人名称与识别号原图已打码"
+  },
+  {
+    "id": "real-04",
+    "file": "real-04.png",
+    "documentType": "学生证",
+    "issuer": null,
+    "year": null,
+    "amount": null,
+    "hasSeal": false,
+    "idTail": null,
+    "masked": ["amount", "idTail"],
+    "note": "学生证内页模板，字段全为 x 占位"
+  }
+]

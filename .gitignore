@@ -1,0 +1,27 @@
+node_modules/
+.workbuddy/
+.next/
+out/
+build/
+coverage/
+.env
+.env.*
+!.env.example
+uploads/
+.data/
+.tesseract-cache/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.DS_Store
+*.tsbuildinfo
+playwright-report/
+test-results/
+deploy/smartai-src.zip
+
+# 发布标记文件
+.wbapp_*.genie
